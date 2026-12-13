@@ -1,4 +1,12 @@
 import { Pool } from "pg";
+import { areGroceryUnitsCompatible } from "./groceryUnits.js";
+
+export class GroceryValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GroceryValidationError";
+  }
+}
 
 export interface GroceryItem {
   id: number;
@@ -41,6 +49,25 @@ const GROCERY_SELECT = `
 export class GroceryService {
   constructor(private pool: Pool) {}
 
+  private async validateFoodLink(foodId: number | null, quantityUnit: string): Promise<void> {
+    if (foodId === null) return;
+
+    const result = await this.pool.query(
+      "SELECT serving_unit FROM foods WHERE id = $1",
+      [foodId]
+    );
+    if (result.rows.length === 0) {
+      throw new GroceryValidationError("food_id does not reference an existing food");
+    }
+
+    const foodUnit = result.rows[0].serving_unit;
+    if (typeof foodUnit !== "string" || !areGroceryUnitsCompatible(quantityUnit, foodUnit)) {
+      throw new GroceryValidationError(
+        "quantity_unit must match the linked food serving unit; gram and millilitre units are not interchangeable"
+      );
+    }
+  }
+
   async getItems(userId: number): Promise<GroceryItemWithFood[]> {
     const result = await this.pool.query(
       `${GROCERY_SELECT}
@@ -69,6 +96,7 @@ export class GroceryService {
     expiryDate: string | null,
     notes: string | null
   ): Promise<GroceryItem> {
+    await this.validateFoodLink(foodId, quantityUnit);
     const result = await this.pool.query(
       `INSERT INTO grocery_items (
         user_id, food_id, name, quantity_value, quantity_unit, expiry_date, notes
@@ -91,6 +119,19 @@ export class GroceryService {
     expiryDate: string | null,
     notes: string | null
   ): Promise<GroceryItem> {
+    const existing = await this.pool.query(
+      `SELECT food_id, quantity_unit FROM grocery_items
+       WHERE id = $1 AND user_id = $2`,
+      [itemId, userId]
+    );
+    if (existing.rows.length === 0) {
+      throw new Error("Grocery item not found");
+    }
+    const linkedUnitUnchanged =
+      existing.rows[0].food_id === foodId && existing.rows[0].quantity_unit === quantityUnit;
+    if (!linkedUnitUnchanged) {
+      await this.validateFoodLink(foodId, quantityUnit);
+    }
     const result = await this.pool.query(
       `UPDATE grocery_items SET
         name = $2,

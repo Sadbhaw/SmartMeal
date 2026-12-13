@@ -40,7 +40,7 @@ export interface DailyNutritionSummary {
     protein_g: number;
     carbohydrates_g: number;
     fat_g: number;
-    fiber_g: number;
+    fiber_g: number | null;
   };
   targets: {
     calories: number;
@@ -48,6 +48,8 @@ export interface DailyNutritionSummary {
     carbohydrates_g: number;
     fat_g: number;
   } | null;
+  target_status: "verified" | "unverified_legacy" | "unavailable";
+  target_snapshot_id: number | null;
   remaining: {
     calories: number;
     protein_g: number;
@@ -138,24 +140,8 @@ class MealClient {
   }
 
   async getDailyNutritionSummary(date: string): Promise<DailyNutritionSummary> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/meals/summary?date=${date}`, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-
-    if (!response.ok) {
-      throw new Error("Failed to fetch nutrition summary");
-    }
-
-    const data = await response.json();
-    return data.data;
+    const response = await authClient.request<{ data: DailyNutritionSummary }>(`/api/meals/summary?date=${encodeURIComponent(date)}`);
+    return response.data;
   }
 
   async getMealEntryById(entryId: number): Promise<MealEntryWithDetails> {

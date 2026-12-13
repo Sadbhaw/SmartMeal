@@ -8,27 +8,27 @@ type GroceryItem = {
   name: string;
   quantity_value: number;
   quantity_unit: string;
-  expiry_date: string | null;
+  expiry_date: string | null | undefined;
   notes: string | null;
   created_at: string;
   updated_at: string;
 };
 
 describe("formatExpiryDate", () => {
-  test("formats YYYY-MM-DD to DD-MM-YYYY", () => {
-    assert.strictEqual(formatExpiryDate("2026-10-31"), "31-10-2026");
+  test("formats YYYY-MM-DD with a readable abbreviated month", () => {
+    assert.strictEqual(formatExpiryDate("2026-10-31", "en-GB"), "31 Oct 2026");
   });
 
   test("formats YYYY-MM-DD with single-digit month and day", () => {
-    assert.strictEqual(formatExpiryDate("2026-01-05"), "05-01-2026");
+    assert.strictEqual(formatExpiryDate("2026-01-05", "en-GB"), "5 Jan 2026");
   });
 
   test("formats YYYY-MM-DD with single-digit month", () => {
-    assert.strictEqual(formatExpiryDate("2026-03-15"), "15-03-2026");
+    assert.strictEqual(formatExpiryDate("2026-03-15", "en-GB"), "15 Mar 2026");
   });
 
   test("formats YYYY-MM-DD with single-digit day", () => {
-    assert.strictEqual(formatExpiryDate("2026-12-01"), "01-12-2026");
+    assert.strictEqual(formatExpiryDate("2026-12-01", "en-GB"), "1 Dec 2026");
   });
 
   test("returns null for null input", () => {
@@ -52,12 +52,12 @@ describe("formatExpiryDate", () => {
   });
 
   test("handles full ISO datetime string by extracting date part", () => {
-    assert.strictEqual(formatExpiryDate("2026-10-31T00:00:00.000Z"), "31-10-2026");
+    assert.strictEqual(formatExpiryDate("2026-10-31T00:00:00.000Z", "en-GB"), "31 Oct 2026");
   });
 });
 
 describe("isExpired", () => {
-  const makeItem = (expiryDate: string | null): GroceryItem => ({
+  const makeItem = (expiryDate: string | null | undefined): GroceryItem => ({
     id: 1,
     user_id: 1,
     name: "Test Item",

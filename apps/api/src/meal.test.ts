@@ -1,57 +1,42 @@
 import { test, before, after } from "node:test";
 import * as assert from "node:assert";
 import { Pool } from "pg";
-import { runMigrations } from "../db/migrate.js";
+import { connectTestDatabase, runTestMigrations } from "./testDatabase.js";
 import { AuthService } from "./authService.js";
 import { ProfileService } from "./profileService.js";
 import { MealService } from "./mealService.js";
+import { MealPlanService } from "./mealPlanService.js";
 import { NutritionProfile } from "./nutrition.js";
-
-const getEnv = (key: string, defaultVal: string): string => {
-  return process.env[key] || defaultVal;
-};
-
-const DB_HOST = getEnv("DB_HOST", "localhost");
-const DB_PORT = parseInt(getEnv("DB_PORT", "5432"), 10);
-const DB_NAME = getEnv("DB_NAME", "smartmeal");
-const DB_USER = getEnv("DB_USER", "smartmeal");
-const DB_PASSWORD = getEnv("DB_PASSWORD", "smartmeal_dev");
 
 let pool: Pool;
 let authService: AuthService;
 let profileService: ProfileService;
 let mealService: MealService;
+let mealPlanService: MealPlanService;
 
 let user1Id: number;
 let user2Id: number;
 let brownBreadId: number;
 let breakfastTypeId: number;
 let todayDate: string;
+const runId = `${Date.now()}_${Math.floor(Math.random() * 1_000_000)}`;
+const user1Email = `mealtest_user1_${runId}@example.com`;
+const user2Email = `mealtest_user2_${runId}@example.com`;
 
 before(async () => {
-  pool = new Pool({
-    host: DB_HOST,
-    port: DB_PORT,
-    database: DB_NAME,
-    user: DB_USER,
-    password: DB_PASSWORD,
-  });
+  pool = await connectTestDatabase();
 
   // Run migrations
-  await runMigrations(pool);
+  await runTestMigrations(pool);
 
   authService = new AuthService(pool);
   profileService = new ProfileService(pool);
   mealService = new MealService(pool);
-
-  // Clean up test data
-  await pool.query("DELETE FROM meal_entries");
-  await pool.query("DELETE FROM user_profiles");
-  await pool.query("DELETE FROM users WHERE email LIKE 'mealtest_%'");
+  mealPlanService = new MealPlanService(pool);
 
   // Create test users
-  user1Id = await authService.registerUser("mealtest_user1@example.com", "Password123!");
-  user2Id = await authService.registerUser("mealtest_user2@example.com", "Password123!");
+  user1Id = await authService.registerUser(user1Email, "Password123!");
+  user2Id = await authService.registerUser(user2Email, "Password123!");
 
   // Create profile for user 1
   const profile: NutritionProfile = {
@@ -79,9 +64,6 @@ before(async () => {
 
 after(async () => {
   if (pool) {
-    await pool.query("DELETE FROM meal_entries");
-    await pool.query("DELETE FROM user_profiles");
-    await pool.query("DELETE FROM users WHERE email LIKE 'mealtest_%'");
     await pool.end();
   }
 });
@@ -317,6 +299,74 @@ test("Meal - Prevent cross-user update and delete", async (t) => {
     },
     /Meal entry not found/i
   );
+});
+
+test("Meal - Adding to a past date persists there and leaves today's entries unchanged", async () => {
+  const todayBefore = await pool.query(
+    "SELECT COUNT(*)::int AS count FROM meal_entries WHERE user_id = $1 AND logged_date = $2",
+    [user1Id, todayDate]
+  );
+  const pastDate = new Date(`${todayDate}T00:00:00.000Z`);
+  pastDate.setUTCDate(pastDate.getUTCDate() - 1);
+  const pastDateString = pastDate.toISOString().slice(0, 10);
+
+  const entry = await mealService.createMealEntry(
+    user1Id, brownBreadId, breakfastTypeId, 30, "g", pastDateString
+  );
+  try {
+    const persistedDate = await pool.query(
+      "SELECT logged_date::text AS logged_date FROM meal_entries WHERE id = $1",
+      [entry.id]
+    );
+    assert.equal(persistedDate.rows[0].logged_date, pastDateString);
+    const todayAfter = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM meal_entries WHERE user_id = $1 AND logged_date = $2",
+      [user1Id, todayDate]
+    );
+    assert.equal(todayAfter.rows[0].count, todayBefore.rows[0].count);
+    const pastRows = await mealService.getMealEntriesForDate(user1Id, pastDateString);
+    assert.ok(pastRows.some((row) => row.id === entry.id));
+  } finally {
+    await mealService.deleteMealEntry(user1Id, entry.id);
+  }
+});
+
+test("Meal - Daily fiber summary distinguishes zero, partial data, and unavailable", async () => {
+  const originalFiber = await pool.query("SELECT fiber_g FROM foods WHERE id = $1", [brownBreadId]);
+  await pool.query("DELETE FROM meal_entries WHERE user_id = $1", [user1Id]);
+  try {
+    await pool.query("UPDATE foods SET fiber_g = 0 WHERE id = $1", [brownBreadId]);
+    await mealService.createMealEntry(user1Id, brownBreadId, breakfastTypeId, 30, "g", todayDate);
+    assert.equal((await mealService.getDailyNutritionSummary(user1Id, todayDate)).consumed.fiber_g, 0);
+
+    await pool.query("DELETE FROM meal_entries WHERE user_id = $1", [user1Id]);
+    await pool.query("UPDATE foods SET fiber_g = 4 WHERE id = $1", [brownBreadId]);
+    await mealService.createMealEntry(user1Id, brownBreadId, breakfastTypeId, 30, "g", todayDate);
+    await pool.query("UPDATE foods SET fiber_g = NULL WHERE id = $1", [brownBreadId]);
+    await mealService.createMealEntry(user1Id, brownBreadId, breakfastTypeId, 30, "g", todayDate);
+    assert.equal((await mealService.getDailyNutritionSummary(user1Id, todayDate)).consumed.fiber_g, 4);
+
+    await pool.query("DELETE FROM meal_entries WHERE user_id = $1", [user1Id]);
+    assert.equal((await mealService.getDailyNutritionSummary(user1Id, todayDate)).consumed.fiber_g, null);
+  } finally {
+    await pool.query("DELETE FROM meal_entries WHERE user_id = $1", [user1Id]);
+    await pool.query("UPDATE foods SET fiber_g = $2 WHERE id = $1", [brownBreadId, originalFiber.rows[0].fiber_g]);
+  }
+});
+
+test("Meal - Planned food stays separate from consumed entries and nutrition", async () => {
+  await pool.query("DELETE FROM meal_entries WHERE user_id = $1", [user1Id]);
+  const before = await mealService.getDailyNutritionSummary(user1Id, todayDate);
+  try {
+    await mealPlanService.addPlannedFood(user1Id, todayDate, brownBreadId, "breakfast", 1);
+    const after = await mealService.getDailyNutritionSummary(user1Id, todayDate);
+    const consumedEntries = await mealService.getMealEntriesForDate(user1Id, todayDate);
+
+    assert.deepEqual(after.consumed, before.consumed);
+    assert.equal(consumedEntries.length, 0);
+  } finally {
+    await pool.query("DELETE FROM meal_plans WHERE user_id = $1 AND plan_date = $2", [user1Id, todayDate]);
+  }
 });
 
 // 24. Future-date validation

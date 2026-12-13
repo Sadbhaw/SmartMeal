@@ -11,13 +11,29 @@ import {
   Alert,
 } from "react-native";
 import { foodClient, Food, FoodCategory } from "./foodClient";
+import { MealPlanCategory } from "./mealPlanClient";
+import { isValidServings } from "./mealPlanAddItem";
+import {
+  parsePositiveQuantity,
+  formatFoodQuantity,
+  quantityToServings,
+  servingsToFoodQuantity,
+  supportsFoodUnitQuantity,
+} from "./servingQuantity";
+import {fontFamilies,  colors, radii, sizes, spacing, typography } from "./theme";
+import { formatNutritionNumber } from "./formatNutritionNumber";
 
 interface FoodSearchScreenProps {
   onFoodSelected: (food: Food) => void;
   onCancel: () => void;
+  title?: string;
 }
 
-export const FoodSearchScreen: React.FC<FoodSearchScreenProps> = ({ onFoodSelected, onCancel }) => {
+export const FoodSearchScreen: React.FC<FoodSearchScreenProps> = ({
+  onFoodSelected,
+  onCancel,
+  title = "Search Foods",
+}) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<number | undefined>(undefined);
   const [categories, setCategories] = useState<FoodCategory[]>([]);
@@ -92,7 +108,7 @@ export const FoodSearchScreen: React.FC<FoodSearchScreenProps> = ({ onFoodSelect
         <Text style={styles.foodServing}>
           {item.serving_size} {item.serving_unit}
         </Text>
-        <Text style={styles.foodCalories}>{Math.round(item.calories_per_serving)} kcal</Text>
+        <Text style={styles.foodCalories}>{formatNutritionNumber(item.calories_per_serving, { maximumFractionDigits: 0 })} kcal</Text>
       </View>
       <Text style={styles.arrow}>›</Text>
     </TouchableOpacity>
@@ -101,7 +117,7 @@ export const FoodSearchScreen: React.FC<FoodSearchScreenProps> = ({ onFoodSelect
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Text style={styles.title}>Search Foods</Text>
+        <Text style={styles.title}>{title}</Text>
         <TouchableOpacity onPress={onCancel}>
           <Text style={styles.cancelButton}>Cancel</Text>
         </TouchableOpacity>
@@ -119,7 +135,7 @@ export const FoodSearchScreen: React.FC<FoodSearchScreenProps> = ({ onFoodSelect
 
       {isLoadingCategories ? (
         <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#007AFF" />
+          <ActivityIndicator size="large" color={colors.accent} />
         </View>
       ) : (
         <>
@@ -174,7 +190,7 @@ export const FoodSearchScreen: React.FC<FoodSearchScreenProps> = ({ onFoodSelect
             onEndReached={handleLoadMore}
             onEndReachedThreshold={0.5}
             ListFooterComponent={
-              isLoading && foods.length > 0 ? <ActivityIndicator size="small" color="#007AFF" style={styles.footerLoader} /> : null
+              isLoading && foods.length > 0 ? <ActivityIndicator size="small" color={colors.accent} style={styles.footerLoader} /> : null
             }
           />
         </>
@@ -186,13 +202,47 @@ export const FoodSearchScreen: React.FC<FoodSearchScreenProps> = ({ onFoodSelect
 interface FoodDetailScreenProps {
   food: Food;
   onBack: () => void;
+  onAddToMealPlan: (food: Food, servings: number, mealType: MealPlanCategory) => void;
 }
 
-export const FoodDetailScreen: React.FC<FoodDetailScreenProps> = ({ food, onBack }) => {
-  const formatNumber = (num: number) => Math.round(num * 100) / 100;
+export const FoodDetailScreen: React.FC<FoodDetailScreenProps> = ({ food, onBack, onAddToMealPlan }) => {
+  const formatNumber = (num: number, maximumFractionDigits: 0 | 2 = 0) =>
+    formatNutritionNumber(num, { maximumFractionDigits });
+  const [servings, setServings] = useState("1");
+  const [quantityMode, setQuantityMode] = useState<"servings" | "food-unit">("servings");
+  const [foodQuantity, setFoodQuantity] = useState(String(food.serving_size));
+  const [mealType, setMealType] = useState<MealPlanCategory>("breakfast");
+  const canUseFoodUnit = supportsFoodUnitQuantity(food);
+  const selectedServings = quantityMode === "servings"
+    ? Number(servings)
+    : (() => {
+        const amount = parsePositiveQuantity(foodQuantity);
+        return amount === null ? null : quantityToServings(amount, food.serving_size);
+      })();
+  const changeQuantityMode = (mode: "servings" | "food-unit") => {
+    if (mode === "food-unit") {
+      const currentServings = Number(servings);
+      if (!isValidServings(currentServings)) return;
+      const amount = servingsToFoodQuantity(currentServings, food.serving_size);
+      if (amount === null) return;
+      setFoodQuantity(String(amount));
+    } else {
+      const amount = parsePositiveQuantity(foodQuantity);
+      const amountInServings = amount === null ? null : quantityToServings(amount, food.serving_size);
+      if (amountInServings === null || !isValidServings(amountInServings)) return;
+      setServings(String(amountInServings));
+    }
+    setQuantityMode(mode);
+  };
+  const categories: Array<{ value: MealPlanCategory; label: string }> = [
+    { value: "breakfast", label: "Breakfast" },
+    { value: "lunch", label: "Lunch" },
+    { value: "dinner", label: "Dinner" },
+    { value: "snack", label: "Snack" },
+  ];
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView style={styles.container} contentContainerStyle={styles.detailContent} showsVerticalScrollIndicator={false}>
       <View style={styles.detailHeader}>
         <TouchableOpacity onPress={onBack}>
           <Text style={styles.backButton}>‹ Back</Text>
@@ -205,16 +255,17 @@ export const FoodDetailScreen: React.FC<FoodDetailScreenProps> = ({ food, onBack
         <View style={styles.detailRow}>
           <Text style={styles.detailLabel}>Serving Size:</Text>
           <Text style={styles.detailValue}>
-            {formatNumber(food.serving_size)} {food.serving_unit}
+            {formatFoodQuantity(food.serving_size)} {food.serving_unit}
           </Text>
         </View>
+        <Text style={styles.detailLabel}>One serving is {formatFoodQuantity(food.serving_size)} {food.serving_unit}.</Text>
       </View>
 
       <View style={styles.detailCard}>
         <Text style={styles.cardTitle}>Nutrition per Serving</Text>
         <View style={styles.detailRow}>
           <Text style={styles.detailLabel}>Calories:</Text>
-          <Text style={styles.detailValueHighlight}>{Math.round(food.calories_per_serving)} kcal</Text>
+          <Text style={styles.detailValueHighlight}>{formatNutritionNumber(food.calories_per_serving, { maximumFractionDigits: 0 })} kcal</Text>
         </View>
         <View style={styles.detailRow}>
           <Text style={styles.detailLabel}>Protein:</Text>
@@ -254,240 +305,116 @@ export const FoodDetailScreen: React.FC<FoodDetailScreenProps> = ({ food, onBack
         </View>
       </View>
 
+      <View style={styles.detailCard}>
+        <Text style={styles.cardTitle}>Add to Meal Plan</Text>
+        {canUseFoodUnit && (
+          <View style={styles.detailMealChoices}>
+            <TouchableOpacity style={[styles.detailMealChoice, quantityMode === "servings" && styles.detailMealChoiceSelected]} onPress={() => changeQuantityMode("servings")}>
+              <Text style={[styles.detailMealChoiceText, quantityMode === "servings" && styles.detailMealChoiceTextSelected]}>Servings</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.detailMealChoice, quantityMode === "food-unit" && styles.detailMealChoiceSelected]} onPress={() => changeQuantityMode("food-unit")}>
+              <Text style={[styles.detailMealChoiceText, quantityMode === "food-unit" && styles.detailMealChoiceTextSelected]}>{food.serving_unit}</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+        <Text style={styles.detailLabel}>{quantityMode === "servings" ? "Servings" : `Quantity (${food.serving_unit})`}</Text>
+        <TextInput
+          style={styles.detailAddInput}
+          value={quantityMode === "servings" ? servings : foodQuantity}
+          onChangeText={quantityMode === "servings" ? setServings : setFoodQuantity}
+          keyboardType="decimal-pad"
+          accessibilityLabel={quantityMode === "servings" ? "Servings" : `Quantity in ${food.serving_unit}`}
+        />
+        {quantityMode === "food-unit" && selectedServings !== null && (
+          <Text style={styles.detailLabel}>Equivalent to {formatNumber(selectedServings, 2)} servings</Text>
+        )}
+        {selectedServings !== null && Number.isFinite(selectedServings) && selectedServings > 0 && (
+          <Text style={styles.detailLabel}>
+            Estimated for this quantity: {formatNumber(food.calories_per_serving * selectedServings, 0)} kcal ·
+            {formatNumber(food.protein_g * selectedServings)}g protein ·
+            {formatNumber(food.carbohydrates_g * selectedServings)}g carbs ·
+            {formatNumber(food.fat_g * selectedServings)}g fat
+            {food.fiber_g === null ? "" : ` · ${formatNumber(food.fiber_g * selectedServings)}g fiber`}
+          </Text>
+        )}
+        <Text style={styles.detailLabel}>Meal</Text>
+        <View style={styles.detailMealChoices}>
+          {categories.map((category) => (
+            <TouchableOpacity
+              key={category.value}
+              onPress={() => setMealType(category.value)}
+              style={[styles.detailMealChoice, mealType === category.value && styles.detailMealChoiceSelected]}
+            >
+              <Text style={[styles.detailMealChoiceText, mealType === category.value && styles.detailMealChoiceTextSelected]}>
+                {category.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        <TouchableOpacity
+          style={styles.detailAddButton}
+          onPress={() => {
+            if (selectedServings !== null && Number.isFinite(selectedServings) && selectedServings > 0) {
+              onAddToMealPlan(food, selectedServings, mealType);
+            } else Alert.alert("Invalid quantity", "Enter a positive quantity supported by this food's serving size.");
+          }}
+        >
+          <Text style={styles.detailAddButtonText}>Continue to Add</Text>
+        </TouchableOpacity>
+      </View>
+
       <View style={styles.spacer} />
     </ScrollView>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#fff",
-  },
-  header: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#eee",
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: "bold",
-    color: "#333",
-  },
-  cancelButton: {
-    fontSize: 16,
-    color: "#007AFF",
-    fontWeight: "600",
-  },
-  searchBox: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#eee",
-  },
-  searchInput: {
-    borderWidth: 1,
-    borderColor: "#ddd",
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 16,
-    color: "#333",
-  },
-  categoriesScroll: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#eee",
-  },
-  categoryButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: "#f0f0f0",
-    marginRight: 8,
-  },
-  categoryButtonActive: {
-    backgroundColor: "#007AFF",
-  },
-  categoryButtonText: {
-    fontSize: 12,
-    color: "#666",
-    fontWeight: "500",
-  },
-  categoryButtonTextActive: {
-    color: "#fff",
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  emptyContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 20,
-  },
-  emptyText: {
-    fontSize: 16,
-    color: "#999",
-    textAlign: "center",
-  },
-  errorContainer: {
-    backgroundColor: "#FFE5E5",
-    padding: 12,
-    margin: 12,
-    borderRadius: 8,
-    borderLeftWidth: 4,
-    borderLeftColor: "#FF3B30",
-  },
-  errorText: {
-    color: "#FF3B30",
-    fontSize: 14,
-  },
-  foodList: {
-    flex: 1,
-    paddingHorizontal: 16,
-  },
-  foodItem: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    marginVertical: 4,
-    backgroundColor: "#f9f9f9",
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#eee",
-  },
-  foodItemContent: {
-    flex: 1,
-  },
-  foodName: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#333",
-    marginBottom: 4,
-  },
-  foodServing: {
-    fontSize: 12,
-    color: "#666",
-    marginBottom: 2,
-  },
-  foodCalories: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#007AFF",
-  },
-  arrow: {
-    fontSize: 20,
-    color: "#ccc",
-    marginLeft: 8,
-  },
-  footerLoader: {
-    marginVertical: 16,
-  },
-  detailHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#eee",
-  },
-  backButton: {
-    fontSize: 24,
-    color: "#007AFF",
-    fontWeight: "600",
-    marginRight: 12,
-  },
-  detailTitle: {
-    flex: 1,
-    fontSize: 24,
-    fontWeight: "bold",
-    color: "#333",
-  },
-  detailCard: {
-    margin: 16,
-    padding: 16,
-    backgroundColor: "#f9f9f9",
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#eee",
-  },
-  cardTitle: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#333",
-    marginBottom: 12,
-    paddingBottom: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: "#eee",
-  },
-  detailRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: "#f0f0f0",
-  },
-  detailLabel: {
-    fontSize: 14,
-    color: "#666",
-    fontWeight: "500",
-  },
-  detailValue: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#333",
-  },
-  detailValueHighlight: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#34C759",
-  },
-  macroGridDetail: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginHorizontal: 16,
-    marginBottom: 16,
-    gap: 8,
-  },
-  macroBoxDetail: {
-    flex: 1,
-    backgroundColor: "#fff",
-    borderRadius: 8,
-    padding: 12,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#e0e0e0",
-  },
-  macroValueDetail: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#007AFF",
-    marginBottom: 4,
-  },
-  macroLabelDetail: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#333",
-    marginBottom: 2,
-  },
-  macroCalorieDetail: {
-    fontSize: 11,
-    color: "#999",
-  },
-  spacer: {
-    height: 32,
-  },
+  container: { flex: 1, backgroundColor: colors.background },
+  header: { minHeight: 64, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.md, paddingHorizontal: spacing.screen, paddingVertical: spacing.sm },
+  title: { ...typography.pageTitle, flex: 1 },
+  cancelButton: { color: colors.accent, fontFamily: fontFamilies.bold, fontSize: sizes.body, lineHeight: sizes.bodyLine, fontWeight: "700" },
+  searchBox: { paddingHorizontal: spacing.screen, paddingVertical: spacing.sm },
+  searchInput: { minHeight: sizes.inputHeight, borderWidth: 1, borderColor: colors.border, borderRadius: radii.input, paddingHorizontal: spacing.md, backgroundColor: colors.surface, fontFamily: fontFamilies.bold, fontSize: sizes.body, color: colors.textPrimary },
+  categoriesScroll: { maxHeight: 58, paddingHorizontal: spacing.screen, paddingVertical: spacing.xs, flexGrow: 0 },
+  categoryButton: { minHeight: 40, justifyContent: "center", paddingHorizontal: spacing.md, borderRadius: radii.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, marginRight: spacing.xs },
+  categoryButtonActive: { backgroundColor: colors.accentTint, borderColor: colors.accent },
+  categoryButtonText: { fontFamily: fontFamilies.medium, fontSize: sizes.secondary, lineHeight: sizes.secondaryLine, color: colors.textSecondary, fontWeight: "500" },
+  categoryButtonTextActive: { color: colors.accent, fontWeight: "700" },
+  loadingContainer: { flex: 1, justifyContent: "center", alignItems: "center", gap: spacing.sm },
+  emptyContainer: { flex: 1, justifyContent: "center", alignItems: "center", paddingHorizontal: spacing.xl },
+  emptyText: { ...typography.secondary, textAlign: "center" },
+  errorContainer: { backgroundColor: colors.errorTint, padding: spacing.md, marginHorizontal: spacing.screen, marginVertical: spacing.xs, borderRadius: radii.control, borderWidth: 1, borderColor: colors.error },
+  errorText: { color: colors.error, fontFamily: fontFamilies.bold, fontSize: sizes.secondary, lineHeight: sizes.secondaryLine },
+  foodList: { flex: 1, paddingHorizontal: spacing.screen, paddingTop: spacing.xs },
+  foodItem: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", minHeight: 80, paddingVertical: spacing.md, paddingHorizontal: spacing.md, marginVertical: spacing.xs, backgroundColor: colors.surface, borderRadius: radii.control, borderWidth: 1, borderColor: colors.border },
+  foodItemContent: { flex: 1, gap: spacing.xxs },
+  foodName: { ...typography.cardTitle, fontFamily: fontFamilies.bold, fontSize: 16, lineHeight: 22 },
+  foodServing: { ...typography.caption },
+  foodCalories: { fontFamily: fontFamilies.bold, fontSize: sizes.secondary, lineHeight: sizes.secondaryLine, fontWeight: "700", color: colors.accent, fontVariant: ["tabular-nums"] },
+  arrow: { fontFamily: fontFamilies.bold, fontSize: 26, lineHeight: 30, color: colors.textSecondary, marginLeft: spacing.sm },
+  footerLoader: { marginVertical: spacing.md },
+  detailContent: { paddingHorizontal: spacing.screen, paddingTop: spacing.md, paddingBottom: spacing.xl, gap: spacing.md },
+  detailHeader: { minHeight: 62, flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  backButton: { fontFamily: fontFamilies.bold, fontSize: sizes.body, lineHeight: sizes.bodyLine, color: colors.accent, fontWeight: "700", paddingVertical: spacing.sm },
+  detailTitle: { flex: 1, ...typography.pageTitle, fontFamily: fontFamilies.bold, fontSize: 26, lineHeight: 32 },
+  detailCard: { backgroundColor: colors.surface, borderRadius: radii.card, borderWidth: 1, borderColor: colors.border, padding: spacing.md, gap: spacing.sm },
+  cardTitle: { ...typography.cardTitle },
+  detailRow: { minHeight: 42, flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.divider },
+  detailLabel: { ...typography.secondary },
+  detailAddInput: { minHeight: sizes.inputHeight, borderWidth: 1, borderColor: colors.border, borderRadius: radii.input, backgroundColor: colors.surface, paddingHorizontal: spacing.md, fontFamily: fontFamilies.bold, fontSize: sizes.body, color: colors.textPrimary },
+  detailMealChoices: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs, marginTop: spacing.xs },
+  detailMealChoice: { minHeight: 44, justifyContent: "center", borderWidth: 1, borderColor: colors.border, borderRadius: radii.pill, paddingHorizontal: spacing.md, backgroundColor: colors.surface },
+  detailMealChoiceSelected: { borderColor: colors.accent, backgroundColor: colors.accentTint },
+  detailMealChoiceText: { color: colors.textSecondary, fontFamily: fontFamilies.medium, fontSize: sizes.secondary, lineHeight: sizes.secondaryLine, fontWeight: "600" },
+  detailMealChoiceTextSelected: { color: colors.accent, fontWeight: "700" },
+  detailAddButton: { minHeight: sizes.buttonHeight, backgroundColor: colors.textPrimary, borderRadius: radii.control, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.lg, marginTop: spacing.sm },
+  detailAddButtonText: { color: colors.inverseText, fontFamily: fontFamilies.bold, fontSize: sizes.body, lineHeight: sizes.bodyLine, fontWeight: "700" },
+  detailValue: { ...typography.body, fontWeight: "600" },
+  detailValueHighlight: { ...typography.macroValue, color: colors.accent },
+  macroGridDetail: { flexDirection: "row", justifyContent: "space-between", gap: spacing.xs },
+  macroBoxDetail: { flex: 1, minHeight: 90, backgroundColor: colors.surface, borderRadius: radii.control, padding: spacing.sm, alignItems: "center", justifyContent: "center", gap: spacing.xxs, borderWidth: 1, borderColor: colors.border },
+  macroValueDetail: { ...typography.macroValue, color: colors.accent },
+  macroLabelDetail: { ...typography.caption, color: colors.textPrimary, fontWeight: "700" },
+  macroCalorieDetail: { fontFamily: fontFamilies.regular, fontSize: 11, lineHeight: 14, color: colors.textSecondary },
+  spacer: { height: spacing.md },
 });

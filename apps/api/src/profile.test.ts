@@ -32,6 +32,19 @@ test("Nutrition - BMR calculation (female)", (t) => {
   assert.strictEqual(bmr, 1395.25, "Female BMR should be calculated correctly");
 });
 
+test("Nutrition - BMR calculation (other keeps the existing female branch)", () => {
+  const female: NutritionProfile = {
+    age: 25,
+    gender: "female",
+    height_cm: 165,
+    weight_kg: 65,
+    activity_level: "moderately_active",
+    goal: "maintenance",
+  };
+  const other: NutritionProfile = { ...female, gender: "other" };
+  assert.strictEqual(calculateBMR(other), calculateBMR(female));
+});
+
 test("Nutrition - TDEE calculation", (t) => {
   const bmr = 1800;
   const tdee_sedentary = calculateTDEE(bmr, "sedentary");

@@ -7,14 +7,9 @@ import { authRoutes } from "./authRoutes.js";
 import { hashPassword } from "./auth.js";
 import { ShoppingListService } from "./shoppingListService.js";
 import { shoppingListRoutes } from "./shoppingListRoutes.js";
+import { connectTestDatabase } from "./testDatabase.js";
 
-const pool = new Pool({
-  host: process.env.DB_HOST || "localhost",
-  port: parseInt(process.env.DB_PORT || "5432", 10),
-  database: process.env.DB_NAME || "smartmeal",
-  user: process.env.DB_USER || "smartmeal",
-  password: process.env.DB_PASSWORD || "smartmeal_dev",
-});
+let pool: Pool;
 
 let app: FastifyInstance;
 let accessToken!: string;
@@ -42,6 +37,7 @@ const authenticate = async (email: string): Promise<string> => {
 };
 
 before(async () => {
+  pool = await connectTestDatabase();
   app = Fastify();
   const authService = new AuthService(pool);
   authRoutes(app, authService);
@@ -173,6 +169,16 @@ test("PUT /api/shopping-list/:id returns 400 for an invalid id", async () => {
     payload: { name: "Ghost" },
   });
 
+  assert.equal(res.statusCode, 400);
+});
+
+test("PUT /api/shopping-list/:id rejects IDs outside the PostgreSQL serial range", async () => {
+  const res = await app.inject({
+    method: "PUT",
+    url: "/api/shopping-list/999999999999999999999",
+    headers: authHeaders(),
+    payload: { name: "Ghost" },
+  });
   assert.equal(res.statusCode, 400);
 });
 

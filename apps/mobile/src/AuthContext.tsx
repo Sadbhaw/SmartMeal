@@ -20,6 +20,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     checkAuth();
+    return authClient.subscribeSessionExpired(() => {
+      setUserEmail(null);
+      setIsAuthenticated(false);
+    });
   }, []);
 
   const checkAuth = async () => {

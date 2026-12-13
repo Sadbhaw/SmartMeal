@@ -1,5 +1,6 @@
 import axios, { AxiosInstance } from "axios";
 import * as SecureStore from "expo-secure-store";
+import { createAuthenticatedRequester, type AuthTokenStorage } from "./authenticatedRequest";
 
 export interface AuthTokens {
   access_token: string;
@@ -17,6 +18,25 @@ const axiosInstance: AxiosInstance = axios.create({
   timeout: 10000,
 });
 
+const tokenStorage: AuthTokenStorage = {
+  getAccessToken: () => SecureStore.getItemAsync("access_token"),
+  getRefreshToken: () => SecureStore.getItemAsync("refresh_token"),
+  storeTokens: async (tokens) => {
+    await SecureStore.setItemAsync("access_token", tokens.access_token);
+    await SecureStore.setItemAsync("refresh_token", tokens.refresh_token);
+  },
+  clearTokens: async () => {
+    await SecureStore.deleteItemAsync("access_token");
+    await SecureStore.deleteItemAsync("refresh_token");
+  },
+};
+const expiredSessionListeners = new Set<() => void>();
+const authenticatedRequester = createAuthenticatedRequester({
+  baseUrl: API_URL,
+  storage: tokenStorage,
+  onSessionExpired: () => expiredSessionListeners.forEach((listener) => listener()),
+});
+
 // Add access token to requests
 axiosInstance.interceptors.request.use(async (config) => {
   const accessToken = await SecureStore.getItemAsync("access_token");
@@ -32,30 +52,18 @@ axiosInstance.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    const url = String(originalRequest?.url ?? "");
+    const isAuthEndpoint = /\/api\/auth\/(login|register|refresh|logout)/.test(url);
+    if (error.response?.status === 401 && !originalRequest._retry && !isAuthEndpoint) {
       originalRequest._retry = true;
 
       try {
-        const refreshToken = await SecureStore.getItemAsync("refresh_token");
-        if (!refreshToken) {
-          throw new Error("No refresh token available");
-        }
-
-        const response = await axios.post(`${API_URL}/api/auth/refresh`, {
-          refresh_token: refreshToken,
-        });
-
-        const { access_token, refresh_token } = response.data;
-
-        await SecureStore.setItemAsync("access_token", access_token);
-        await SecureStore.setItemAsync("refresh_token", refresh_token);
-
-        originalRequest.headers.Authorization = `Bearer ${access_token}`;
+        const rejectedToken = originalRequest.headers?.Authorization?.replace(/^Bearer\s+/i, "") ?? null;
+        const accessToken = await authenticatedRequester.refreshAfterUnauthorized(rejectedToken);
+        originalRequest.headers = originalRequest.headers ?? {};
+        originalRequest.headers.Authorization = `Bearer ${accessToken}`;
         return axiosInstance(originalRequest);
       } catch (refreshError) {
-        // Refresh failed, clear tokens and force re-login
-        await SecureStore.deleteItemAsync("access_token");
-        await SecureStore.deleteItemAsync("refresh_token");
         throw refreshError;
       }
     }
@@ -126,8 +134,14 @@ export const authClient = {
   },
 
   clearTokens: async (): Promise<void> => {
-    await SecureStore.deleteItemAsync("access_token");
-    await SecureStore.deleteItemAsync("refresh_token");
+    await tokenStorage.clearTokens();
+  },
+
+  request: <T>(path: string, init?: RequestInit): Promise<T> => authenticatedRequester.request<T>(path, init),
+
+  subscribeSessionExpired: (listener: () => void): (() => void) => {
+    expiredSessionListeners.add(listener);
+    return () => expiredSessionListeners.delete(listener);
   },
 
   getAuthenticatedAxios: () => axiosInstance,

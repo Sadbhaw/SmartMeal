@@ -1,29 +1,15 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert";
 import { Pool } from "pg";
+import { connectTestDatabase } from "./testDatabase.js";
 import Fastify, { FastifyInstance } from "fastify";
 import { groceryRoutes } from "./groceryRoutes.js";
+import { normalizeGroceryUnit } from "./groceryUnits.js";
 import { authRoutes } from "./authRoutes.js";
 import { AuthService } from "./authService.js";
 import { hashPassword } from "./auth.js";
 
-const getEnv = (key: string, defaultVal: string): string => {
-  return process.env[key] || defaultVal;
-};
-
-const DB_HOST = getEnv("DB_HOST", "localhost");
-const DB_PORT = parseInt(getEnv("DB_PORT", "5432"), 10);
-const DB_NAME = getEnv("DB_NAME", "smartmeal");
-const DB_USER = getEnv("DB_USER", "smartmeal");
-const DB_PASSWORD = getEnv("DB_PASSWORD", "smartmeal_dev");
-
-const pool = new Pool({
-  host: DB_HOST,
-  port: DB_PORT,
-  database: DB_NAME,
-  user: DB_USER,
-  password: DB_PASSWORD,
-});
+let pool: Pool;
 
 let fastify: FastifyInstance;
 
@@ -65,6 +51,7 @@ const authenticate = async (fastify: FastifyInstance, email: string, password: s
 const authHeader = (token: string) => ({ authorization: `Bearer ${token}` });
 
 before(async () => {
+  pool = await connectTestDatabase();
   fastify = Fastify();
   const authService = new AuthService(pool);
   authRoutes(fastify, authService);
@@ -176,6 +163,124 @@ test("POST /api/grocery/inventory creates an item and returns 201", async () => 
   assert.strictEqual(Number(body.data.quantity_value), 500);
   assert.strictEqual(body.data.quantity_unit, "g");
   assert.strictEqual(body.data.user_id, userId);
+});
+
+test("POST /api/grocery/inventory links an existing food when its serving unit matches", async () => {
+  const email = `grocery-food-link-${unique()}@test.com`;
+  await registerUser(email);
+  const token = await authenticate(fastify, email, "password123");
+  const foodResult = await pool.query(
+    "SELECT id, serving_unit FROM foods ORDER BY id LIMIT 1"
+  );
+  assert.ok(foodResult.rows.length > 0, "food seed data is required for this integration test");
+  const food = foodResult.rows[0];
+  const unitAlias: Record<string, string> = {
+    g: "Gm",
+    ml: "milliliters",
+    kg: "kilograms",
+    l: "litres",
+    piece: "pieces",
+    serving: "servings",
+  };
+  const submittedUnit = unitAlias[normalizeGroceryUnit(food.serving_unit)] ?? food.serving_unit;
+
+  const response = await fastify.inject({
+    method: "POST",
+    url: "/api/grocery/inventory",
+    headers: authHeader(token),
+    payload: {
+      name: "Linked Pantry Item",
+      quantity_value: 2,
+      quantity_unit: submittedUnit,
+      food_id: Number(food.id),
+    },
+  });
+  assert.equal(response.statusCode, 201);
+  assert.equal(JSON.parse(response.body).data.food_id, Number(food.id));
+  assert.equal(JSON.parse(response.body).data.quantity_unit, submittedUnit);
+
+  const duplicateFoodLink = await fastify.inject({
+    method: "POST",
+    url: "/api/grocery/inventory",
+    headers: authHeader(token),
+    payload: {
+      name: "Second Linked Pantry Item",
+      quantity_value: 1,
+      quantity_unit: food.serving_unit,
+      food_id: Number(food.id),
+    },
+  });
+  assert.equal(duplicateFoodLink.statusCode, 201);
+});
+
+test("POST /api/grocery/inventory rejects a food ID that does not exist", async () => {
+  const email = `grocery-invalid-food-${unique()}@test.com`;
+  await registerUser(email);
+  const token = await authenticate(fastify, email, "password123");
+
+  const response = await fastify.inject({
+    method: "POST",
+    url: "/api/grocery/inventory",
+    headers: authHeader(token),
+    payload: {
+      name: "Invalid Food Link",
+      quantity_value: 1,
+      quantity_unit: "g",
+      food_id: 2147483647,
+    },
+  });
+  assert.equal(response.statusCode, 400);
+  assert.match(JSON.parse(response.body).message, /food_id/);
+});
+
+test("POST /api/grocery/inventory rejects a unit incompatible with a linked food", async () => {
+  const email = `grocery-unit-link-${unique()}@test.com`;
+  await registerUser(email);
+  const token = await authenticate(fastify, email, "password123");
+  const foodResult = await pool.query(
+    "SELECT id, serving_unit FROM foods ORDER BY id LIMIT 1"
+  );
+  assert.ok(foodResult.rows.length > 0, "food seed data is required for this integration test");
+  const food = foodResult.rows[0];
+  const incompatibleUnit = food.serving_unit.trim().toLowerCase() === "g" ? "ml" : "g";
+
+  const response = await fastify.inject({
+    method: "POST",
+    url: "/api/grocery/inventory",
+    headers: authHeader(token),
+    payload: {
+      name: "Incompatible Linked Item",
+      quantity_value: 1,
+      quantity_unit: incompatibleUnit,
+      food_id: Number(food.id),
+    },
+  });
+  assert.equal(response.statusCode, 400);
+  assert.match(JSON.parse(response.body).message, /quantity_unit/);
+});
+
+test("POST /api/grocery/inventory rejects blank units but preserves free-text unlinked items", async () => {
+  const email = `grocery-unit-validation-${unique()}@test.com`;
+  await registerUser(email);
+  const token = await authenticate(fastify, email, "password123");
+
+  const invalid = await fastify.inject({
+    method: "POST",
+    url: "/api/grocery/inventory",
+    headers: authHeader(token),
+    payload: { name: "Blank Unit", quantity_value: 1, quantity_unit: "   " },
+  });
+  assert.equal(invalid.statusCode, 400);
+
+  const freeText = await fastify.inject({
+    method: "POST",
+    url: "/api/grocery/inventory",
+    headers: authHeader(token),
+    payload: { name: "Reusable Bag", quantity_value: 2, quantity_unit: "bags" },
+  });
+  assert.equal(freeText.statusCode, 201);
+  assert.equal(JSON.parse(freeText.body).data.food_id, null);
+  assert.equal(JSON.parse(freeText.body).data.quantity_unit, "bags");
 });
 
 test("POST /api/grocery/inventory returns 400 when name is missing", async () => {

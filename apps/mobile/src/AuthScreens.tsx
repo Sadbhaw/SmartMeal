@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { StyleSheet, Text, View, TextInput, TouchableOpacity, ActivityIndicator, Alert } from "react-native";
 import { useAuth } from "./AuthContext";
+import {fontFamilies,  colors, radii, sizes, spacing } from "./theme";
 
 export const LoginScreen: React.FC<{ onSwitchToRegister: () => void }> = ({ onSwitchToRegister }) => {
   const [email, setEmail] = useState("");
@@ -142,52 +143,11 @@ export const RegisterScreen: React.FC<{ onSwitchToLogin: () => void }> = ({ onSw
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#fff",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 20,
-  },
-  title: {
-    fontSize: 32,
-    fontWeight: "bold",
-    marginBottom: 8,
-    color: "#333",
-  },
-  subtitle: {
-    fontSize: 18,
-    fontWeight: "600",
-    marginBottom: 24,
-    color: "#666",
-  },
-  input: {
-    width: "100%",
-    borderWidth: 1,
-    borderColor: "#ddd",
-    borderRadius: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    marginBottom: 12,
-    fontSize: 16,
-    color: "#333",
-  },
-  button: {
-    width: "100%",
-    backgroundColor: "#007AFF",
-    borderRadius: 8,
-    paddingVertical: 14,
-    alignItems: "center",
-    marginTop: 12,
-  },
-  buttonText: {
-    color: "#fff",
-    fontSize: 16,
-    fontWeight: "600",
-  },
-  link: {
-    color: "#007AFF",
-    fontSize: 14,
-    marginTop: 16,
-  },
+  container: { flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.lg },
+  title: { fontSize: 34, lineHeight: 40, fontWeight: '800', fontFamily: fontFamilies.extraBold, marginBottom: spacing.xs, color: colors.textPrimary },
+  subtitle: { fontSize: sizes.sectionTitle, fontWeight: '700', fontFamily: fontFamilies.bold, marginBottom: spacing.lg, color: colors.textSecondary },
+  input: { width: '100%', borderWidth: 1, borderColor: colors.border, borderRadius: radii.input, minHeight: 52, paddingHorizontal: spacing.md, paddingVertical: 12, marginBottom: spacing.sm, fontFamily: fontFamilies.bold, fontSize: sizes.body, color: colors.textPrimary, backgroundColor: colors.surface },
+  button: { width: '100%', backgroundColor: colors.textPrimary, borderRadius: radii.input, minHeight: 52, paddingVertical: 14, alignItems: 'center', justifyContent: 'center', marginTop: spacing.sm },
+  buttonText: { color: colors.inverseText, fontFamily: fontFamilies.bold, fontSize: sizes.body, fontWeight: '700' },
+  link: { color: colors.accent, fontFamily: fontFamilies.bold, fontSize: sizes.secondary, fontWeight: '700', marginTop: spacing.md, minHeight: 48, textAlignVertical: 'center' },
 });

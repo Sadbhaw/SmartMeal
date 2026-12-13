@@ -25,6 +25,12 @@ interface MealQuerystring {
   date: string;
 }
 
+const isRealCalendarDate = (value: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+};
+
 export const mealRoutes = (fastify: FastifyInstance, pool: Pool) => {
   const mealService = new MealService(pool);
 
@@ -184,6 +190,10 @@ export const mealRoutes = (fastify: FastifyInstance, pool: Pool) => {
           status: "error",
           message: "date query parameter is required",
         });
+        return;
+      }
+      if (!isRealCalendarDate(date)) {
+        reply.code(400).send({ status: "error", code: "invalid_date", message: "date must be a real YYYY-MM-DD calendar date" });
         return;
       }
 

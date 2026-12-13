@@ -1,6 +1,7 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { Pool } from "pg";
 import { ShoppingListService } from "./shoppingListService.js";
+import { SmartShoppingListService, ShoppingPurchaseError, UnresolvedShoppingRequirementsError } from "./smartShoppingListService.js";
 import { authMiddleware, AuthenticatedRequest } from "./middleware.js";
 
 interface CreateShoppingListItemBody {
@@ -57,12 +58,156 @@ const parseItemId = (raw: string): number | null => {
   if (!/^\d+$/.test(raw)) {
     return null;
   }
-  const id = parseInt(raw, 10);
-  return Number.isInteger(id) && id > 0 ? id : null;
+  const id = Number(raw);
+  return Number.isSafeInteger(id) && id > 0 && id <= 2_147_483_647 ? id : null;
+};
+
+const isValidPlanDate = (value: unknown): value is string => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 };
 
 export const shoppingListRoutes = (fastify: FastifyInstance, pool: Pool) => {
   const shoppingListService = new ShoppingListService(pool);
+  const smartShoppingListService = new SmartShoppingListService(pool);
+
+  fastify.post<{ Body: { plan_date: string } }>(
+    "/api/shopping-list/preview",
+    { preHandler: authMiddleware },
+    async (request, reply) => {
+      const authRequest = request as AuthenticatedRequest;
+      if (!authRequest.user) {
+        reply.code(401).send({ status: "unauthorized", message: "Unauthorized" });
+        return;
+      }
+      const body = request.body as unknown as { plan_date?: unknown };
+      if (!isValidPlanDate(body?.plan_date)) {
+        reply.code(400).send({ status: "error", message: "plan_date must be a valid YYYY-MM-DD date" });
+        return;
+      }
+      try {
+        const preview = await smartShoppingListService.preview(authRequest.user.userId, body.plan_date);
+        reply.code(200).send({ status: "success", data: preview });
+      } catch (err) {
+        reply.code(500).send({ status: "error", message: "Failed to preview shopping requirements" });
+      }
+    }
+  );
+
+  fastify.post<{ Body: { plan_date: string } }>(
+    "/api/shopping-list/generations",
+    { preHandler: authMiddleware },
+    async (request, reply) => {
+      const authRequest = request as AuthenticatedRequest;
+      if (!authRequest.user) {
+        reply.code(401).send({ status: "unauthorized", message: "Unauthorized" });
+        return;
+      }
+      const body = request.body as unknown as { plan_date?: unknown };
+      if (!isValidPlanDate(body?.plan_date)) {
+        reply.code(400).send({ status: "error", message: "plan_date must be a valid YYYY-MM-DD date" });
+        return;
+      }
+      try {
+        const generation = await smartShoppingListService.generate(authRequest.user.userId, body.plan_date);
+        reply.code(201).send({ status: "success", data: generation });
+      } catch (err) {
+        if (err instanceof UnresolvedShoppingRequirementsError) {
+          reply.code(409).send({ status: "error", message: err.message });
+        } else {
+          reply.code(500).send({ status: "error", message: "Failed to generate shopping list" });
+        }
+      }
+    }
+  );
+
+  fastify.get(
+    "/api/shopping-list/generations",
+    { preHandler: authMiddleware },
+    async (request, reply) => {
+      const authRequest = request as AuthenticatedRequest;
+      if (!authRequest.user) {
+        reply.code(401).send({ status: "unauthorized", message: "Unauthorized" });
+        return;
+      }
+      try {
+        const generations = await smartShoppingListService.listGenerations(authRequest.user.userId);
+        reply.code(200).send({ status: "success", data: generations });
+      } catch {
+        reply.code(500).send({ status: "error", message: "Failed to retrieve shopping-list generations" });
+      }
+    }
+  );
+
+  fastify.get<{ Params: { generationId: string } }>(
+    "/api/shopping-list/generations/:generationId",
+    { preHandler: authMiddleware },
+    async (request, reply) => {
+      const authRequest = request as AuthenticatedRequest;
+      if (!authRequest.user) {
+        reply.code(401).send({ status: "unauthorized", message: "Unauthorized" });
+        return;
+      }
+      const generationId = parseItemId(request.params.generationId);
+      if (generationId === null) {
+        reply.code(400).send({ status: "error", message: "Invalid generation ID" });
+        return;
+      }
+      try {
+        const generation = await smartShoppingListService.getGeneration(authRequest.user.userId, generationId);
+        if (!generation) {
+          reply.code(404).send({ status: "error", message: "Shopping-list generation not found" });
+          return;
+        }
+        reply.code(200).send({ status: "success", data: generation });
+      } catch {
+        reply.code(500).send({ status: "error", message: "Failed to retrieve shopping-list generation" });
+      }
+    }
+  );
+
+  fastify.post<{
+    Params: { id: string };
+    Body: { received_quantity: number; unit: string };
+  }>(
+    "/api/shopping-list/:id/purchase",
+    { preHandler: authMiddleware },
+    async (request, reply) => {
+      const authRequest = request as AuthenticatedRequest;
+      if (!authRequest.user) {
+        reply.code(401).send({ status: "unauthorized", message: "Unauthorized" });
+        return;
+      }
+      const itemId = parseItemId(request.params.id);
+      if (itemId === null) {
+        reply.code(400).send({ status: "error", message: "Invalid item ID" });
+        return;
+      }
+      const body = request.body as unknown as { received_quantity?: unknown; unit?: unknown };
+      if (typeof body?.received_quantity !== "number" || !Number.isFinite(body.received_quantity) ||
+          typeof body.unit !== "string" || body.unit.trim().length === 0 || body.unit.length > 50) {
+        reply.code(400).send({ status: "error", message: "received_quantity and unit are required" });
+        return;
+      }
+      try {
+        const result = await smartShoppingListService.purchase(
+          authRequest.user.userId,
+          itemId,
+          body.received_quantity,
+          body.unit
+        );
+        reply.code(200).send({ status: "success", data: result });
+      } catch (err) {
+        if (err instanceof ShoppingPurchaseError) {
+          reply.code(err.statusCode).send({ status: "error", message: err.message });
+        } else {
+          reply.code(500).send({ status: "error", message: "Failed to confirm purchase" });
+        }
+      }
+    }
+  );
 
   // List all shopping list items for the authenticated user
   fastify.get(

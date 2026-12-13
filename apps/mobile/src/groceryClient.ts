@@ -12,6 +12,8 @@ export interface InventoryItem {
   notes: string | null;
   food_id: number | null;
   food_name: string | null;
+  food_serving_size?: number | null;
+  food_serving_unit?: string | null;
   created_at: string;
   updated_at: string;
 }

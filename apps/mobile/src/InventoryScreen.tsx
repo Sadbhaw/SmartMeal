@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
   Pressable,
   RefreshControl,
+  ScrollView,
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -23,7 +26,13 @@ import {
   type InventoryItem,
   type InventoryItemInput,
 } from './groceryClient';
-import { formatExpiryDate } from './groceryDateUtils';
+import { formatLocalDateOnly } from './groceryDateUtils';
+import { foodClient, type Food } from './foodClient';
+import { colors, fontFamilies, radii, sizes, spacing, typography } from './theme';
+import { LatestRequestGate } from './latestRequest';
+import { createInventoryAccessibleLabel, inventoryStatusBadgeColors } from './groceryAccessibility';
+import { LoadingState, PrimaryButton, StatePanel } from './components';
+import { getGroceryListPresentation, SingleFlightRequest } from './groceryListState';
 
 type ItemStatus = 'expired' | 'expiring' | 'in_stock' | 'out_of_stock';
 
@@ -40,11 +49,11 @@ function getStatus(item: InventoryItem): ItemStatus {
   return 'in_stock';
 }
 
-const STATUS_META: Record<ItemStatus, { label: string; color: string }> = {
-  expired: { label: 'Expired', color: '#dc2626' },
-  expiring: { label: 'Expiring Soon', color: '#d97706' },
-  in_stock: { label: 'In Stock', color: '#16a34a' },
-  out_of_stock: { label: 'Out of Stock', color: '#6b7280' },
+const STATUS_META: Record<ItemStatus, { label: string; color: string; background: string }> = {
+  expired: { label: 'Expired', color: inventoryStatusBadgeColors.expired.foreground, background: inventoryStatusBadgeColors.expired.background },
+  expiring: { label: 'Expiring Soon', color: inventoryStatusBadgeColors.expiring.foreground, background: inventoryStatusBadgeColors.expiring.background },
+  in_stock: { label: 'In Stock', color: inventoryStatusBadgeColors.in_stock.foreground, background: inventoryStatusBadgeColors.in_stock.background },
+  out_of_stock: { label: 'Out of Stock', color: inventoryStatusBadgeColors.out_of_stock.foreground, background: inventoryStatusBadgeColors.out_of_stock.background },
 };
 
 // Parse a "YYYY-MM-DD" date-only string as local midnight. Using the Date
@@ -76,7 +85,7 @@ function parseExpiryToPickerDate(value: string): Date | null {
 
 function formatDate(value: string | null): string {
   if (!value) return '';
-  return formatExpiryDate(value) ?? value;
+  return formatLocalDateOnly(value) ?? 'Date unavailable';
 }
 
 interface FormState {
@@ -97,7 +106,13 @@ const EMPTY_FORM: FormState = {
   food_id: '',
 };
 
-export const InventoryScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
+interface InventoryScreenProps {
+  onBack: () => void;
+  embedded?: boolean;
+  syncedInventory?: InventoryItem[] | null;
+}
+
+export const InventoryScreen: React.FC<InventoryScreenProps> = ({ onBack, embedded = false, syncedInventory = null }) => {
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -109,29 +124,64 @@ export const InventoryScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
   const [deleteTarget, setDeleteTarget] = useState<InventoryItem | null>(null);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [pickerMode, setPickerMode] = useState<'date' | 'time'>('date');
+  const [foodPickerOpen, setFoodPickerOpen] = useState(false);
+  const [foodSearchQuery, setFoodSearchQuery] = useState('');
+  const [foodSearchResults, setFoodSearchResults] = useState<Food[]>([]);
+  const [foodSearchLoading, setFoodSearchLoading] = useState(false);
+  const [foodSearchError, setFoodSearchError] = useState<string | null>(null);
+  const [selectedFood, setSelectedFood] = useState<Pick<Food, 'id' | 'name' | 'serving_size' | 'serving_unit'> | null>(null);
+  const inventoryRequests = useRef(new LatestRequestGate());
+  const inventoryLoad = useRef(new SingleFlightRequest());
+  const itemsRef = useRef(items);
 
-  const load = useCallback(async (isRefresh = false) => {
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  const load = useCallback((isRefresh = false) => inventoryLoad.current.run(async () => {
+    const request = inventoryRequests.current.begin();
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError(null);
     try {
       const data = await getInventory();
-      setItems(data);
+      if (inventoryRequests.current.isCurrent(request)) {
+        itemsRef.current = data;
+        setItems(data);
+      }
     } catch (e: any) {
-      setError(e?.message || 'Failed to load inventory');
+      if (inventoryRequests.current.isCurrent(request)) {
+        setError(itemsRef.current.length > 0
+          ? 'Inventory could not be refreshed. Your current items are still shown.'
+          : 'Inventory could not be loaded. Check your connection and retry.');
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (inventoryRequests.current.isCurrent(request)) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, []);
+  }), []);
 
   useEffect(() => {
     load();
+    return () => inventoryRequests.current.invalidate();
   }, [load]);
+
+  useEffect(() => {
+    if (syncedInventory === null) return;
+    inventoryRequests.current.invalidate();
+    itemsRef.current = syncedInventory;
+    setItems(syncedInventory);
+    setError(null);
+    setLoading(false);
+    setRefreshing(false);
+  }, [syncedInventory]);
 
   const openCreate = () => {
     setEditing(null);
     setForm(EMPTY_FORM);
+    setSelectedFood(null);
     setShowDatePicker(false);
     setModalOpen(true);
   };
@@ -146,6 +196,14 @@ export const InventoryScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
       notes: item.notes || '',
       food_id: item.food_id ? String(item.food_id) : '',
     });
+    setSelectedFood(item.food_id && item.food_name
+      ? {
+          id: item.food_id,
+          name: item.food_name,
+          serving_size: item.food_serving_size ?? 0,
+          serving_unit: item.food_serving_unit ?? '',
+        }
+      : null);
     setShowDatePicker(false);
     setModalOpen(true);
   };
@@ -169,6 +227,36 @@ export const InventoryScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
 
   const clearExpiryDate = () => {
     setForm({ ...form, expiry_date: '' });
+  };
+
+  const searchFoodOptions = async () => {
+    const query = foodSearchQuery.trim();
+    if (query.length < 2) {
+      setFoodSearchError('Enter at least two characters to search.');
+      setFoodSearchResults([]);
+      return;
+    }
+    setFoodSearchLoading(true);
+    setFoodSearchError(null);
+    try {
+      const result = await foodClient.searchFoods(query, undefined, 30, 0);
+      setFoodSearchResults(result.foods);
+    } catch (e: any) {
+      setFoodSearchError(e?.message || 'Failed to search foods.');
+    } finally {
+      setFoodSearchLoading(false);
+    }
+  };
+
+  const selectFood = (food: Food) => {
+    setForm((current) => ({ ...current, food_id: String(food.id) }));
+    setSelectedFood({
+      id: food.id,
+      name: food.name,
+      serving_size: food.serving_size,
+      serving_unit: food.serving_unit,
+    });
+    setFoodPickerOpen(false);
   };
 
   const buildInput = (): InventoryItemInput => ({
@@ -222,35 +310,71 @@ export const InventoryScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
     const status = getStatus(item);
     const meta = STATUS_META[status];
     return (
-      <Pressable style={styles.card} onPress={() => openEdit(item)}>
-        <View style={styles.cardHeader}>
-          <Text style={styles.itemName}>{item.name}</Text>
-          <View style={[styles.badge, { backgroundColor: meta.color + '22' }]}>
-            <Text style={[styles.badgeText, { color: meta.color }]}>{meta.label}</Text>
-          </View>
-        </View>
-        <Text style={styles.itemMeta}>
-          {item.quantity} {item.unit}
-          {item.expiry_date ? ` · Expires ${formatDate(item.expiry_date)}` : ''}
-        </Text>
-        {item.notes ? <Text style={styles.itemNotes}>{item.notes}</Text> : null}
-        <Pressable
-          style={styles.deleteBtn}
-          onPress={() => setDeleteTarget(item)}
+      <View style={styles.card}>
+        <View
+          style={styles.cardDetails}
+          accessible
+          accessibilityRole="text"
+          accessibilityLabel={createInventoryAccessibleLabel(
+            item.name,
+            item.quantity,
+            item.unit,
+            meta.label,
+            item.expiry_date ? formatDate(item.expiry_date) : null,
+            item.notes,
+          )}
         >
-          <Text style={styles.deleteBtnText}>Delete</Text>
-        </Pressable>
-      </Pressable>
+          <View style={styles.cardHeader}>
+            <Text style={styles.itemName}>{item.name}</Text>
+            <View style={[styles.badge, { backgroundColor: meta.background }]}>
+              <Text style={[styles.badgeText, { color: meta.color }]}>{meta.label}</Text>
+            </View>
+          </View>
+          <Text style={styles.itemMeta}>
+            <Text style={styles.itemQuantityValue}>{item.quantity}</Text>
+            <Text style={styles.itemQuantityUnit}> {item.unit}</Text>
+            {item.expiry_date ? ` · Expires ${formatDate(item.expiry_date)}` : ''}
+          </Text>
+          {item.notes ? <Text style={styles.itemNotes}>{item.notes}</Text> : null}
+        </View>
+        <View style={styles.cardActions}>
+          <Pressable
+            style={styles.editBtn}
+            onPress={() => openEdit(item)}
+            accessibilityRole="button"
+            accessibilityLabel={`Edit ${item.name}`}
+          >
+            <Text style={styles.editBtnText}>Edit</Text>
+          </Pressable>
+          <Pressable
+            style={styles.deleteBtn}
+            onPress={() => setDeleteTarget(item)}
+            accessibilityRole="button"
+            accessibilityLabel={`Delete ${item.name}`}
+          >
+            <Text style={styles.deleteBtnText}>Delete</Text>
+          </Pressable>
+        </View>
+      </View>
     );
   };
+
+  const listPresentation = getGroceryListPresentation({
+    loading,
+    hasItems: items.length > 0,
+    hasError: Boolean(error),
+  });
 
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={onBack}>
+        {!embedded && <TouchableOpacity onPress={onBack}>
           <Text style={styles.backButton}>‹ Back</Text>
-        </TouchableOpacity>
-        <Text style={styles.title}>Inventory</Text>
+        </TouchableOpacity>}
+        <Text style={styles.title} accessibilityRole="header">Inventory</Text>
+        <Pressable style={styles.headerAction} onPress={openCreate} accessibilityRole="button" accessibilityLabel="Add inventory item">
+          <Text style={styles.headerActionText}>+ Add Item</Text>
+        </Pressable>
       </View>
       <FlatList
         data={items}
@@ -261,129 +385,224 @@ export const InventoryScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
           <RefreshControl refreshing={refreshing} onRefresh={() => load(true)} />
         }
         ListEmptyComponent={
-          loading ? (
-            <ActivityIndicator size="large" style={styles.spinner} />
-          ) : (
+          listPresentation === 'loading' ? (
+            <LoadingState label="Loading inventory…" style={styles.spinner} />
+          ) : listPresentation === 'empty' ? (
             <View style={styles.empty}>
               <Text style={styles.emptyTitle}>No inventory items</Text>
               <Text style={styles.emptyText}>Tap "Add Item" to get started.</Text>
             </View>
-          )
+          ) : null
         }
         ListHeaderComponent={
           error ? (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorText}>{error}</Text>
+            <View accessibilityLiveRegion="polite">
+              <StatePanel
+                kind="error"
+                title={items.length ? 'Inventory refresh failed' : 'Inventory unavailable'}
+                message={error}
+                action={(
+                  <PrimaryButton
+                    label="Retry"
+                    onPress={() => void load(items.length > 0)}
+                    loading={loading || refreshing}
+                    style={styles.retryButton}
+                  />
+                )}
+              />
             </View>
           ) : null
         }
       />
 
-      <Pressable style={styles.fab} onPress={openCreate}>
-        <Text style={styles.fabText}>+ Add Item</Text>
-      </Pressable>
-
-      <Modal visible={modalOpen} animationType="slide" transparent>
+      <Modal visible={modalOpen} animationType="slide" transparent onRequestClose={() => {
+        if (showDatePicker) setShowDatePicker(false);
+        else setModalOpen(false);
+      }}>
         <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{editing ? 'Edit Item' : 'Add Item'}</Text>
-
-            <Text style={styles.label}>Name *</Text>
-            <TextInput
-              style={styles.input}
-              value={form.name}
-              onChangeText={(v) => setForm({ ...form, name: v })}
-              placeholder="e.g. Milk"
-            />
-
-            <View style={styles.row}>
-              <View style={styles.half}>
-                <Text style={styles.label}>Quantity</Text>
-                <TextInput
-                  style={styles.input}
-                  value={form.quantity}
-                  onChangeText={(v) => setForm({ ...form, quantity: v })}
-                  keyboardType="numeric"
-                />
-              </View>
-              <View style={styles.half}>
-                <Text style={styles.label}>Unit</Text>
-                <TextInput
-                  style={styles.input}
-                  value={form.unit}
-                  onChangeText={(v) => setForm({ ...form, unit: v })}
-                  placeholder="pcs, kg, L"
-                />
-              </View>
-            </View>
-
-            <Text style={styles.label}>Expiry Date</Text>
-            <View style={styles.row}>
-              <Pressable
-                style={[styles.input, styles.dateInput, { flex: 1 }]}
-                onPress={openDatePicker}
+          <KeyboardAvoidingView
+            style={styles.keyboardAvoider}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          >
+            <View style={styles.modalCard}>
+              <ScrollView
+                style={styles.formScroll}
+                contentContainerStyle={styles.formScrollContent}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
               >
-                <Text style={form.expiry_date ? styles.dateValue : styles.datePlaceholder}>
-                  {form.expiry_date ? formatExpiryDate(form.expiry_date) || form.expiry_date : 'Tap to select date'}
-                </Text>
-              </Pressable>
-              {form.expiry_date ? (
-                <Pressable
-                  style={styles.clearBtn}
-                  onPress={clearExpiryDate}
-                  hitSlop={8}
-                >
-                  <Text style={styles.clearBtnText}>Clear</Text>
+                <Text style={styles.modalTitle}>{editing ? 'Edit Item' : 'Add Item'}</Text>
+
+                <Text style={styles.label}>Name *</Text>
+                <TextInput
+                  style={styles.input}
+                  accessibilityLabel="Item name, required"
+                  value={form.name}
+                  onChangeText={(v) => setForm({ ...form, name: v })}
+                  placeholder="e.g. Milk"
+                />
+
+                <View style={styles.row}>
+                  <View style={styles.half}>
+                    <Text style={styles.label}>Quantity</Text>
+                    <TextInput
+                      style={styles.input}
+                      accessibilityLabel="Quantity, required"
+                      value={form.quantity}
+                      onChangeText={(v) => setForm({ ...form, quantity: v })}
+                      keyboardType="numeric"
+                    />
+                  </View>
+                  <View style={styles.half}>
+                    <Text style={styles.label}>Unit</Text>
+                    <TextInput
+                      style={styles.input}
+                      accessibilityLabel="Unit, required"
+                      value={form.unit}
+                      onChangeText={(v) => setForm({ ...form, unit: v })}
+                      placeholder="pcs, kg, L"
+                    />
+                  </View>
+                </View>
+
+                <Text style={styles.label}>Expiry Date</Text>
+                <View style={styles.row}>
+                  <Pressable
+                    style={[styles.input, styles.dateInput, { flex: 1 }]}
+                    onPress={openDatePicker}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Expiry date${form.expiry_date ? `, ${formatDate(form.expiry_date)}` : ', not set'}`}
+                    accessibilityHint="Opens the expiry date picker"
+                  >
+                    <Text style={form.expiry_date ? styles.dateValue : styles.datePlaceholder}>
+                      {form.expiry_date ? formatDate(form.expiry_date) : 'Tap to select date'}
+                    </Text>
+                  </Pressable>
+                  {form.expiry_date ? (
+                    <Pressable
+                      style={styles.clearBtn}
+                      onPress={clearExpiryDate}
+                      hitSlop={8}
+                    >
+                      <Text style={styles.clearBtnText}>Clear</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                {showDatePicker ? (
+                  <DateTimePicker
+                    value={parseExpiryToPickerDate(form.expiry_date) || new Date()}
+                    mode={pickerMode}
+                    display="default"
+                    onValueChange={handleDatePickerChange}
+                    onDismiss={handleDatePickerDismiss}
+                  />
+                ) : null}
+
+                <Text style={styles.label}>Food link (optional)</Text>
+                {selectedFood ? (
+                  <View>
+                    <Text style={styles.selectedFoodText}>
+                      {selectedFood.name} · serving {selectedFood.serving_size} {selectedFood.serving_unit}
+                    </Text>
+                    <Text style={styles.unitHelpText}>
+                      Keep the inventory unit compatible with {selectedFood.serving_unit}. Unit aliases are accepted; quantities are not converted.
+                    </Text>
+                  </View>
+                ) : (
+                  <Text style={styles.selectedFoodText}>No food linked. Free-text items are supported.</Text>
+                )}
+                <View style={styles.row}>
+                  <Pressable style={styles.foodLinkButton} onPress={() => {
+                    setFoodSearchQuery('');
+                    setFoodSearchResults([]);
+                    setFoodSearchError(null);
+                    setFoodPickerOpen(true);
+                  }} accessibilityRole="button" accessibilityLabel={selectedFood ? `Change linked food, ${selectedFood.name}` : 'Search foods, optional'}>
+                    <Text style={styles.foodLinkButtonText}>{selectedFood ? 'Change Food' : 'Search Foods'}</Text>
+                  </Pressable>
+                  {selectedFood ? (
+                    <Pressable style={styles.cancelBtn} onPress={() => {
+                      setSelectedFood(null);
+                      setForm((current) => ({ ...current, food_id: '' }));
+                    }}>
+                      <Text style={styles.cancelBtnText}>Clear Link</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                <Text style={styles.label}>Notes</Text>
+                <TextInput
+                  style={[styles.input, styles.notesInput]}
+                  accessibilityLabel="Notes, optional"
+                  value={form.notes}
+                  onChangeText={(v) => setForm({ ...form, notes: v })}
+                  placeholder="Optional notes"
+                  multiline
+                />
+              </ScrollView>
+              <View style={styles.modalActions}>
+                <Pressable style={styles.cancelBtn} onPress={() => setModalOpen(false)}>
+                  <Text style={styles.cancelBtnText}>Cancel</Text>
                 </Pressable>
-              ) : null}
+                <Pressable
+                  style={[styles.saveBtn, saving && { opacity: 0.6 }]}
+                  onPress={handleSave}
+                  disabled={saving}
+                >
+                  <Text style={styles.saveBtnText}>
+                    {saving ? 'Saving…' : editing ? 'Save Changes' : 'Add Item'}
+                  </Text>
+                </Pressable>
+              </View>
             </View>
-            {showDatePicker ? (
-              <DateTimePicker
-                value={parseExpiryToPickerDate(form.expiry_date) || new Date()}
-                mode={pickerMode}
-                display="default"
-                onValueChange={handleDatePickerChange}
-                onDismiss={handleDatePickerDismiss}
-              />
-            ) : null}
-
-            <Text style={styles.label}>Food ID (optional)</Text>
-            <TextInput
-              style={styles.input}
-              value={form.food_id}
-              onChangeText={(v) => setForm({ ...form, food_id: v })}
-              keyboardType="numeric"
-              placeholder="Link to a food item"
-            />
-
-            <Text style={styles.label}>Notes</Text>
-            <TextInput
-              style={[styles.input, { height: 60, textAlignVertical: 'top' }]}
-              value={form.notes}
-              onChangeText={(v) => setForm({ ...form, notes: v })}
-              placeholder="Optional notes"
-              multiline
-            />
-
-            <View style={styles.modalActions}>
-              <Pressable style={styles.cancelBtn} onPress={() => setModalOpen(false)}>
-                <Text style={styles.cancelBtnText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.saveBtn, saving && { opacity: 0.6 }]}
-                onPress={handleSave}
-                disabled={saving}
-              >
-                <Text style={styles.saveBtnText}>
-                  {saving ? 'Saving…' : editing ? 'Save Changes' : 'Add Item'}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
+          </KeyboardAvoidingView>
         </View>
       </Modal>
 
-      <Modal visible={!!deleteTarget} transparent animationType="fade">
+      <Modal visible={foodPickerOpen} animationType="slide" transparent onRequestClose={() => setFoodPickerOpen(false)}>
+        <View style={styles.modalOverlay}>
+          <KeyboardAvoidingView
+            style={styles.keyboardAvoider}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          >
+            <View style={styles.foodPickerCard}>
+              <Text style={styles.modalTitle}>Link Inventory to Food</Text>
+              <TextInput
+                style={styles.input}
+                accessibilityLabel="Search foods by name"
+                value={foodSearchQuery}
+                onChangeText={setFoodSearchQuery}
+                placeholder="Search foods by name"
+                onSubmitEditing={searchFoodOptions}
+                returnKeyType="search"
+              />
+              <Pressable style={styles.foodLinkButton} onPress={searchFoodOptions} disabled={foodSearchLoading}>
+                <Text style={styles.foodLinkButtonText}>{foodSearchLoading ? 'Searching…' : 'Search'}</Text>
+              </Pressable>
+              {foodSearchError ? <Text style={styles.errorText}>{foodSearchError}</Text> : null}
+              <FlatList
+                data={foodSearchResults}
+                keyExtractor={(food) => String(food.id)}
+                keyboardShouldPersistTaps="handled"
+                renderItem={({ item }) => (
+                  <Pressable style={styles.foodOption} onPress={() => selectFood(item)}>
+                    <Text style={styles.foodOptionName}>{item.name}</Text>
+                    <Text style={styles.foodOptionMeta}>{item.serving_size} {item.serving_unit} per serving</Text>
+                  </Pressable>
+                )}
+                ListEmptyComponent={
+                  foodSearchLoading ? <ActivityIndicator style={styles.spinner} /> : null
+                }
+              />
+              <Pressable style={styles.cancelBtn} onPress={() => setFoodPickerOpen(false)}>
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </Pressable>
+            </View>
+          </KeyboardAvoidingView>
+        </View>
+      </Modal>
+
+      <Modal visible={!!deleteTarget} transparent animationType="fade" onRequestClose={() => setDeleteTarget(null)}>
         <View style={styles.modalOverlay}>
           <View style={styles.confirmCard}>
             <Text style={styles.confirmTitle}>Delete Item?</Text>
@@ -405,160 +624,66 @@ export const InventoryScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
   );
 };
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f9fafb' },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#eee',
-    backgroundColor: '#fff',
-  },
-  backButton: {
-    fontSize: 24,
-    color: '#007AFF',
-    fontWeight: '600',
-    marginRight: 12,
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#111827',
-  },
-  listContent: { padding: 16, paddingBottom: 100 },
+  container: { flex: 1, backgroundColor: colors.background },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.screen, paddingVertical: spacing.sm, backgroundColor: colors.background, gap: spacing.sm },
+  backButton: { color: colors.accent, fontFamily: fontFamilies.medium, fontSize: sizes.body, fontWeight: '600', marginRight: spacing.md, minHeight: 48, textAlignVertical: 'center' },
+  title: { ...typography.pageTitle },
+  listContent: { padding: spacing.screen, paddingBottom: 104 },
   spinner: { marginTop: 40 },
-  errorBox: {
-    backgroundColor: '#fee2e2',
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 12,
-  },
-  errorText: { color: '#dc2626', fontSize: 14 },
-  card: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
-    shadowColor: '#000',
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  itemName: { fontSize: 16, fontWeight: '600', color: '#111827', flex: 1, marginRight: 8 },
-  badge: {
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  badgeText: { fontSize: 12, fontWeight: '600' },
-  itemMeta: { fontSize: 14, color: '#4b5563' },
-  itemNotes: { fontSize: 13, color: '#6b7280', marginTop: 4, fontStyle: 'italic' },
-  deleteBtn: {
-    marginTop: 10,
-    alignSelf: 'flex-end',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#fee2e2',
-  },
-  deleteBtnText: { color: '#dc2626', fontWeight: '600', fontSize: 13 },
+  errorText: { color: colors.error, fontFamily: fontFamilies.bold, fontSize: sizes.body },
+  retryButton: { minHeight: 48, paddingHorizontal: spacing.md },
+  card: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radii.card, padding: spacing.sm, marginBottom: spacing.xs },
+  cardDetails: { flex: 1, minWidth: 0, gap: spacing.xxs },
+  cardActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.xs },
+  itemName: { fontFamily: fontFamilies.bold, fontSize: sizes.body, fontWeight: '700', color: colors.textPrimary, flex: 1, marginRight: spacing.sm },
+  badge: { borderRadius: radii.pill, paddingHorizontal: 10, paddingVertical: 5 },
+  badgeText: { fontFamily: fontFamilies.bold, fontSize: sizes.caption, fontWeight: '700' },
+  itemMeta: { ...typography.secondary, fontFamily: fontFamilies.extraBold },
+  itemQuantityValue: { ...typography.secondary, fontFamily: fontFamilies.bold, fontWeight: '700', color: colors.textPrimary, fontVariant: ['tabular-nums'] },
+  itemQuantityUnit: { ...typography.caption },
+  itemNotes: { fontFamily: fontFamilies.extraBold, fontSize: sizes.caption, color: colors.textSecondary, marginTop: spacing.xs, fontStyle: 'italic' },
+  editBtn: { alignSelf: 'center', paddingHorizontal: spacing.sm, minHeight: 48, justifyContent: 'center', borderRadius: radii.input, backgroundColor: colors.accentTint },
+  editBtnText: { color: colors.accent, fontWeight: '700', fontFamily: fontFamilies.bold, fontSize: sizes.caption },
+  deleteBtn: { alignSelf: 'center', paddingHorizontal: spacing.sm, minHeight: 48, justifyContent: 'center', borderRadius: radii.input, backgroundColor: colors.errorTint },
+  deleteBtnText: { color: colors.error, fontWeight: '700', fontFamily: fontFamilies.bold, fontSize: sizes.caption },
   empty: { alignItems: 'center', marginTop: 60 },
-  emptyTitle: { fontSize: 18, fontWeight: '600', color: '#374151', marginBottom: 8 },
-  emptyText: { fontSize: 14, color: '#6b7280' },
-  fab: {
-    position: 'absolute',
-    bottom: 24,
-    right: 24,
-    backgroundColor: '#2563eb',
-    borderRadius: 28,
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    shadowColor: '#000',
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
-    elevation: 4,
-  },
-  fabText: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'flex-end',
-  },
-  modalCard: {
-    backgroundColor: '#fff',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    padding: 24,
-    maxHeight: '85%',
-  },
-  modalTitle: { fontSize: 20, fontWeight: '700', color: '#111827', marginBottom: 16 },
-  label: { fontSize: 13, fontWeight: '600', color: '#374151', marginBottom: 4, marginTop: 12 },
-  input: {
-    borderWidth: 1,
-    borderColor: '#d1d5db',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 15,
-    color: '#111827',
-    backgroundColor: '#f9fafb',
-  },
-  row: { flexDirection: 'row', gap: 12 },
-  half: { flex: 1 },
-  dateInput: {
-    justifyContent: 'center',
-  },
-  dateValue: { fontSize: 15, color: '#111827' },
-  datePlaceholder: { fontSize: 15, color: '#9ca3af' },
-  clearBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 8,
-    backgroundColor: '#fee2e2',
-    justifyContent: 'center',
-  },
-  clearBtnText: { color: '#dc2626', fontWeight: '600', fontSize: 13 },
-  modalActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 12,
-    marginTop: 24,
-  },
-  cancelBtn: {
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 8,
-    backgroundColor: '#e5e7eb',
-  },
-  cancelBtnText: { color: '#374151', fontWeight: '600' },
-  saveBtn: {
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 8,
-    backgroundColor: '#2563eb',
-  },
-  saveBtnText: { color: '#fff', fontWeight: '700' },
-  confirmCard: {
-    backgroundColor: '#fff',
-    borderRadius: 16,
-    padding: 24,
-    margin: 24,
-  },
-  confirmTitle: { fontSize: 18, fontWeight: '700', color: '#111827', marginBottom: 8 },
-  confirmText: { fontSize: 14, color: '#4b5563', marginBottom: 8 },
-  deleteConfirmBtn: {
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 8,
-    backgroundColor: '#dc2626',
-  },
-  deleteConfirmText: { color: '#fff', fontWeight: '700' },
+  emptyTitle: { fontFamily: fontFamilies.bold, fontSize: sizes.sectionTitle, fontWeight: '700', color: colors.textPrimary, marginBottom: spacing.xs },
+  emptyText: { fontFamily: fontFamilies.extraBold, fontSize: sizes.secondary, color: colors.textSecondary },
+  headerAction: { minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radii.pill, backgroundColor: colors.textPrimary },
+  headerActionText: { color: colors.inverseText, fontFamily: fontFamilies.bold, fontSize: sizes.secondary, fontWeight: '700' },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(18, 25, 24, 0.4)', justifyContent: 'flex-end' },
+  keyboardAvoider: { flex: 1, justifyContent: 'flex-end' },
+  modalCard: { backgroundColor: colors.surface, borderTopLeftRadius: radii.card, borderTopRightRadius: radii.card, padding: spacing.lg, maxHeight: '90%' },
+  formScroll: { flexShrink: 1 },
+  formScrollContent: { paddingBottom: spacing.sm },
+  modalTitle: { fontFamily: fontFamilies.extraBold, fontSize: sizes.sectionTitle, fontWeight: '800', color: colors.textPrimary, marginBottom: spacing.md },
+  label: { fontFamily: fontFamilies.bold, fontSize: sizes.caption, fontWeight: '700', color: colors.textPrimary, marginBottom: spacing.xs, marginTop: spacing.md },
+  input: { borderWidth: 1, borderColor: colors.border, borderRadius: radii.input, minHeight: 48, paddingHorizontal: spacing.md, paddingVertical: 10, fontFamily: fontFamilies.bold, fontSize: sizes.body, color: colors.textPrimary, backgroundColor: colors.surface },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  foodLinkButton: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, paddingVertical: 12, minHeight: 48, borderRadius: radii.input, backgroundColor: colors.accentTint },
+  foodLinkButtonText: { color: colors.accent, fontWeight: '700', fontFamily: fontFamilies.bold },
+  selectedFoodText: { color: colors.textSecondary, fontFamily: fontFamilies.bold, fontSize: sizes.secondary, marginBottom: spacing.sm },
+  unitHelpText: { color: colors.textSecondary, fontFamily: fontFamilies.bold, fontSize: sizes.caption, marginBottom: spacing.sm },
+  foodPickerCard: { backgroundColor: colors.surface, borderTopLeftRadius: radii.card, borderTopRightRadius: radii.card, padding: spacing.md, maxHeight: '90%', flex: 1 },
+  foodOption: { paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border },
+  foodOptionName: { color: colors.textPrimary, fontFamily: fontFamilies.bold, fontSize: sizes.body, fontWeight: '700' },
+  foodOptionMeta: { color: colors.textSecondary, fontFamily: fontFamilies.bold, fontSize: sizes.caption, marginTop: 3 },
+  half: { flexGrow: 1, flexBasis: 120, minWidth: 120 },
+  notesInput: { minHeight: 72, textAlignVertical: 'top' },
+  dateInput: { justifyContent: 'center' },
+  dateValue: { fontFamily: fontFamilies.extraBold, fontSize: sizes.body, color: colors.textPrimary },
+  datePlaceholder: { fontFamily: fontFamilies.extraBold, fontSize: sizes.body, color: colors.textSecondary },
+  clearBtn: { paddingHorizontal: spacing.md, paddingVertical: 10, minHeight: sizes.touchTarget, borderRadius: radii.input, backgroundColor: colors.errorTint, justifyContent: 'center' },
+  clearBtnText: { color: colors.error, fontWeight: '700', fontFamily: fontFamilies.bold, fontSize: sizes.caption },
+  modalActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: spacing.sm, marginTop: spacing.md },
+  cancelBtn: { paddingHorizontal: 20, paddingVertical: 12, minHeight: 48, borderRadius: radii.input, backgroundColor: colors.disabledSurface, justifyContent: 'center' },
+  cancelBtnText: { color: colors.textPrimary, fontWeight: '700', fontFamily: fontFamilies.bold },
+  saveBtn: { paddingHorizontal: 20, paddingVertical: 12, minHeight: 48, borderRadius: radii.input, backgroundColor: colors.textPrimary, justifyContent: 'center' },
+  saveBtnText: { color: colors.inverseText, fontWeight: '700', fontFamily: fontFamilies.bold },
+  confirmCard: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radii.card, padding: spacing.lg, margin: spacing.lg },
+  confirmTitle: { fontFamily: fontFamilies.extraBold, fontSize: sizes.sectionTitle, fontWeight: '800', color: colors.textPrimary, marginBottom: spacing.sm },
+  confirmText: { fontFamily: fontFamilies.bold, fontSize: sizes.secondary, color: colors.textSecondary, marginBottom: spacing.sm },
+  deleteConfirmBtn: { paddingHorizontal: 20, paddingVertical: 12, minHeight: 48, borderRadius: radii.input, backgroundColor: colors.error, justifyContent: 'center' },
+  deleteConfirmText: { color: colors.inverseText, fontWeight: '700', fontFamily: fontFamilies.bold },
 });

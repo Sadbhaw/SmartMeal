@@ -138,15 +138,15 @@ export const calculateNutritionTargets = (profile: NutritionProfile): NutritionT
 export const validateProfile = (profile: Partial<NutritionProfile>): { valid: boolean; errors: string[] } => {
   const errors: string[] = [];
 
-  if (!profile.age || profile.age <= 0 || profile.age >= 150) {
+  if (typeof profile.age !== "number" || !Number.isFinite(profile.age) || profile.age <= 0 || profile.age >= 150) {
     errors.push("Age must be between 1 and 149");
   }
 
-  if (!profile.height_cm || profile.height_cm <= 0 || profile.height_cm >= 300) {
+  if (typeof profile.height_cm !== "number" || !Number.isFinite(profile.height_cm) || profile.height_cm <= 0 || profile.height_cm >= 300) {
     errors.push("Height must be between 1 and 299 cm");
   }
 
-  if (!profile.weight_kg || profile.weight_kg <= 0 || profile.weight_kg >= 600) {
+  if (typeof profile.weight_kg !== "number" || !Number.isFinite(profile.weight_kg) || profile.weight_kg <= 0 || profile.weight_kg >= 600) {
     errors.push("Weight must be between 1 and 599 kg");
   }
 

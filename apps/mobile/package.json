@@ -15,7 +15,8 @@
   "dependencies": {
     "@react-native-community/datetimepicker": "9.1.0",
     "axios": "^1.20.0",
-    "expo": "^57.0.0",
+    "expo": "~57.0.31",
+    "expo-font": "~57.0.4",
     "expo-secure-store": "^57.0.4",
     "expo-status-bar": "~57.0.1",
     "react": "19.2.3",
@@ -24,7 +25,6 @@
   "devDependencies": {
     "@types/node": "^20.19.43",
     "@types/react": "~19.2.4",
-    "@types/react-native": "^0.73.0",
     "tsx": "^4.7.0",
     "typescript": "~6.0.3"
   }

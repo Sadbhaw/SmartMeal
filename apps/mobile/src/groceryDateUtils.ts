@@ -4,22 +4,38 @@
  */
 
 /**
- * Format a YYYY-MM-DD date string to DD-MM-YYYY for UI display.
+ * Format a date-only value for display using local calendar components.
  * Returns null if the input is null, undefined, empty, or not a valid YYYY-MM-DD date.
  */
-export function formatExpiryDate(date: string | null | undefined): string | null {
+export function formatLocalDateOnly(date: string | null | undefined, locale?: string): string | null {
   if (!date) return null;
 
-  // Extract just the date part if it's a full ISO datetime
+  // Date-only values are calendar keys, not UTC instants. Preserve their
+  // components when formatting so they cannot shift across time zones.
   const datePart = date.slice(0, 10);
-
-  // Validate YYYY-MM-DD format
   const match = datePart.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) return null;
 
-  const [, year, month, day] = match;
-  return `${day}-${month}-${year}`;
+  const [, yearText, monthText, dayText] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const localDate = new Date(year, month - 1, day);
+  if (
+    localDate.getFullYear() !== year ||
+    localDate.getMonth() !== month - 1 ||
+    localDate.getDate() !== day
+  ) return null;
+
+  return new Intl.DateTimeFormat(locale, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(localDate);
 }
+
+/** Backwards-compatible display helper for inventory expiry dates. */
+export const formatExpiryDate = formatLocalDateOnly;
 
 /**
  * Check if a grocery item's expiry date is in the past or today.

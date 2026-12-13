@@ -1,18 +1,24 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   StyleSheet,
   Text,
   View,
   TouchableOpacity,
   ScrollView,
-  ActivityIndicator,
   TextInput,
   Alert,
-  FlatList,
+  ActivityIndicator,
 } from "react-native";
 import { mealClient, MealType, MealEntryWithDetails, DailyNutritionSummary } from "./mealClient";
-import { profileClient, ProfileData } from "./profileClient";
 import { foodClient, Food } from "./foodClient";
+import { AppIcon, LoadingState, NutritionMetric, PageHeader, PrimaryButton, ProgressBar, SectionHeader, StatePanel, Surface } from "./components";
+import {fontFamilies,  colors, radii, sizes, spacing, typography } from "./theme";
+import { formatNutritionNumber } from "./formatNutritionNumber";
+import { DEBOUNCED_SEARCH_DELAY_MS, LatestRequestGate, runLatestRequest, scheduleDebouncedTask } from "./latestRequest";
+import { getMealDatePresentation } from "./mealDatePresentation";
+import { formatFiberAmount, getCalorieBalancePresentation } from "./calorieBalancePresentation";
+import { getMealSectionCalories, MEAL_SECTION_NAMES } from "./mealSectionPresentation";
+import { resolveDailyTargetPresentation } from "./dailyTargetPresentation";
 
 
 export const getTodayDateString = (): string => {
@@ -46,42 +52,52 @@ export const getNextNavDate = (selectedDate: string, todayDate?: string): string
 
 interface MealTrackingScreenProps {
   onBack: () => void;
+  refreshKey?: number;
 }
 
-export const MealTrackingScreen: React.FC<MealTrackingScreenProps> = ({ onBack }) => {
+export const MealTrackingScreen: React.FC<MealTrackingScreenProps> = ({ onBack, refreshKey }) => {
   const [selectedDate, setSelectedDate] = useState(getTodayDateString());
   const [meals, setMeals] = useState<MealEntryWithDetails[]>([]);
   const [summary, setSummary] = useState<DailyNutritionSummary | null>(null);
-  const [profile, setProfile] = useState<ProfileData | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [loadedDate, setLoadedDate] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingEntryId, setEditingEntryId] = useState<number | null>(null);
+  const [addMealTypeName, setAddMealTypeName] = useState<string | undefined>(undefined);
+  const requestGate = useRef(new LatestRequestGate());
+  const selectedDateRef = useRef(selectedDate);
+  selectedDateRef.current = selectedDate;
 
   useEffect(() => {
-    loadData();
-  }, [selectedDate]);
+    void loadData(selectedDate);
+    return () => requestGate.current.invalidate();
+  }, [selectedDate, refreshKey]);
 
-  const loadData = async () => {
+  const loadData = async (date = selectedDate) => {
+    const request = requestGate.current.begin();
     try {
-      setIsLoading(true);
       setError(null);
+      setIsRefreshing(true);
 
-      const [mealsData, summaryData, profileData] = await Promise.all([
-        mealClient.getMealsForDate(selectedDate),
-        mealClient.getDailyNutritionSummary(selectedDate),
-        profileClient.getProfile(),
+      const [mealsData, summaryData] = await Promise.all([
+        mealClient.getMealsForDate(date),
+        mealClient.getDailyNutritionSummary(date),
       ]);
 
+      if (!requestGate.current.isCurrent(request)) return;
+      if (summaryData.date !== date) {
+        throw new Error("The nutrition summary did not match the selected date. Please retry.");
+      }
       setMeals(mealsData);
       setSummary(summaryData);
-      setProfile(profileData);
+      setLoadedDate(date);
     } catch (err) {
+      if (!requestGate.current.isCurrent(request)) return;
       const message = err instanceof Error ? err.message : "Failed to load meals";
       setError(message);
-      Alert.alert("Error", message);
     } finally {
-      setIsLoading(false);
+      if (requestGate.current.isCurrent(request)) setIsRefreshing(false);
     }
   };
 
@@ -104,10 +120,10 @@ export const MealTrackingScreen: React.FC<MealTrackingScreenProps> = ({ onBack }
         onPress: async () => {
           try {
             await mealClient.deleteMealEntry(entryId);
-            await loadData();
+            await loadData(selectedDateRef.current);
           } catch (err) {
             const message = err instanceof Error ? err.message : "Failed to delete meal";
-            Alert.alert("Error", message);
+            setError(message);
           }
         },
       },
@@ -122,30 +138,25 @@ export const MealTrackingScreen: React.FC<MealTrackingScreenProps> = ({ onBack }
   const handleAddComplete = async () => {
     setShowAddForm(false);
     setEditingEntryId(null);
+    setAddMealTypeName(undefined);
     await loadData();
   };
 
-  const isToday = selectedDate === getTodayDateString();
-  const isNextDisabled = isNextDateDisabled(selectedDate);
-  const isEditingMode = editingEntryId !== null;
-
-  if (isLoading) {
-    return (
-      <View style={styles.container}>
-        <ActivityIndicator size="large" color="#007AFF" />
-      </View>
-    );
-  }
-
+  const hasCurrentData = loadedDate === selectedDate;
+  const todayDate = getTodayDateString();
+  const isNextDisabled = isNextDateDisabled(selectedDate, todayDate);
+  const selectedDatePresentation = getMealDatePresentation(selectedDate, todayDate);
   if (showAddForm) {
     return (
       <AddMealForm
         selectedDate={selectedDate}
         editingEntryId={editingEntryId}
+        initialMealTypeName={addMealTypeName}
         onComplete={handleAddComplete}
         onCancel={() => {
           setShowAddForm(false);
           setEditingEntryId(null);
+          setAddMealTypeName(undefined);
         }}
       />
     );
@@ -159,153 +170,164 @@ export const MealTrackingScreen: React.FC<MealTrackingScreenProps> = ({ onBack }
     mealsByType[meal.meal_type_name].push(meal);
   });
 
-  const formatNumber = (num: number) => Math.round(num);
+  const remainingCalories = summary?.remaining?.calories;
+  const dateTargets = resolveDailyTargetPresentation(summary, selectedDate);
+  const calorieBalance = getCalorieBalancePresentation(remainingCalories, dateTargets.targets !== null);
+  const calorieBalanceTone = calorieBalance.state === "over"
+    ? styles.calorieBalanceOver
+    : calorieBalance.state === "reached"
+      ? styles.calorieBalanceReached
+      : styles.calorieBalanceNormal;
+  const getMealEntries = (mealType: string) => mealsByType[mealType] || [];
 
   return (
-    <ScrollView style={styles.container}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={onBack}>
-          <Text style={styles.backButton}>‹ Back</Text>
-        </TouchableOpacity>
-        <Text style={styles.title}>Today's Meals</Text>
-      </View>
+    <ScrollView style={styles.container} contentContainerStyle={styles.diaryContent} showsVerticalScrollIndicator={false}>
+      <PageHeader title="Meals" subtitle="Your food diary" />
 
       <View style={styles.dateNav}>
-        <TouchableOpacity onPress={handlePreviousDay}>
-          <Text style={styles.dateNavButton}>‹ Previous</Text>
+        <TouchableOpacity onPress={handlePreviousDay} style={styles.dateNavButton} activeOpacity={0.68} accessibilityRole="button" accessibilityLabel="Previous day">
+          <AppIcon name="back" color={colors.accent} size={20} />
         </TouchableOpacity>
-        <Text style={styles.dateText}>{selectedDate}</Text>
-        <TouchableOpacity onPress={handleNextDay} disabled={isNextDisabled}>
-          <Text style={[styles.dateNavButton, isNextDisabled && styles.disabled]}>Next ›</Text>
+        <View style={styles.dateCenter}>
+          {selectedDatePresentation.relativeLabel ? (
+            <Text style={styles.dateCaption}>{selectedDatePresentation.relativeLabel}</Text>
+          ) : null}
+          <Text style={styles.dateText} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.85}>
+            {selectedDatePresentation.dateText}
+          </Text>
+        </View>
+        <TouchableOpacity onPress={handleNextDay} disabled={isNextDisabled} style={[styles.dateNavButton, isNextDisabled && styles.dateNavButtonDisabled]} activeOpacity={0.68} accessibilityRole="button" accessibilityLabel="Next day" accessibilityState={{ disabled: isNextDisabled }}>
+          <View style={styles.nextArrow}><AppIcon name="back" color={isNextDisabled ? colors.textMuted : colors.accent} size={20} /></View>
         </TouchableOpacity>
       </View>
 
-      {error && (
-        <View style={styles.errorContainer}>
-          <Text style={styles.errorText}>{error}</Text>
+      {error ? (
+        <StatePanel
+          kind="error"
+          title="Couldn’t load meals"
+          message={error}
+          action={<PrimaryButton label="Try again" onPress={() => void loadData()} />}
+        />
+      ) : null}
+
+      {isRefreshing && hasCurrentData ? <LoadingState label="Updating diary…" style={styles.refreshState} /> : null}
+      {!hasCurrentData && !error ? <LoadingState label="Loading your diary…" style={styles.refreshState} /> : null}
+
+      {hasCurrentData && summary ? (
+        <View style={styles.summarySection}>
+          <SectionHeader title="Nutrition summary" />
+          <Surface style={styles.summaryCard}>
+            <View style={styles.calorieSummary}>
+              <View style={styles.calorieSummaryMain}>
+                <Text style={styles.summaryLabel}>Consumed</Text>
+                <View style={styles.calorieConsumedValue}>
+                  <Text style={styles.calorieValue}>{formatNutritionNumber(summary.consumed.calories, { maximumFractionDigits: 0 })}</Text>
+                  <Text style={styles.calorieUnit}>kcal</Text>
+                </View>
+              </View>
+              <View style={styles.calorieSummarySide}>
+                <Text style={[styles.summaryLabel, calorieBalanceTone]}>{calorieBalance.label}</Text>
+                <View style={styles.calorieBalanceValue}>
+                  <Text style={[styles.remainingValue, calorieBalanceTone]}>
+                    {calorieBalance.amount === null
+                      ? "—"
+                      : formatNutritionNumber(calorieBalance.amount, { maximumFractionDigits: 0 })}
+                  </Text>
+                  {calorieBalance.unit ? <Text style={styles.calorieUnit}>{calorieBalance.unit}</Text> : null}
+                </View>
+              </View>
+            </View>
+            {dateTargets.targets ? (
+              <>
+                <ProgressBar
+                  value={summary.consumed.calories}
+                  target={dateTargets.targets.calories}
+                  color={calorieBalance.state === "over" ? colors.warning : colors.accent}
+                  accessibilityLabel={calorieBalance.state === "over"
+                    ? `Calories consumed: ${formatNutritionNumber(summary.consumed.calories, { maximumFractionDigits: 0 })} kcal; ${formatNutritionNumber(calorieBalance.amount, { maximumFractionDigits: 0 })} kcal over target`
+                    : "Calories consumed against target"}
+                />
+                <Text style={styles.targetLine}>{dateTargets.status === "unverified_legacy" ? "Unverified legacy target " : "Daily target "}{formatNutritionNumber(dateTargets.targets.calories, { maximumFractionDigits: 0 })} kcal</Text>
+              </>
+            ) : <Text style={styles.targetLine}>Daily target unavailable for this date</Text>}
+            {dateTargets.status === "unverified_legacy" ? (
+              <Text style={styles.targetStatusNotice}>This historical target is unverified legacy data.</Text>
+            ) : dateTargets.status === "unavailable" ? (
+              <Text style={styles.targetStatusNotice}>No target snapshot applies to this date.</Text>
+            ) : null}
+            <View style={styles.macroSummary}>
+              <NutritionMetric label="Protein" value={formatNutritionNumber(summary.consumed.protein_g)} target={dateTargets.targets?.protein_g} unit=" g" progressValue={summary.consumed.protein_g} progressTarget={dateTargets.targets?.protein_g} />
+              <NutritionMetric label="Carbs" value={formatNutritionNumber(summary.consumed.carbohydrates_g)} target={dateTargets.targets?.carbohydrates_g} unit=" g" progressValue={summary.consumed.carbohydrates_g} progressTarget={dateTargets.targets?.carbohydrates_g} />
+              <NutritionMetric label="Fat" value={formatNutritionNumber(summary.consumed.fat_g)} target={dateTargets.targets?.fat_g} unit=" g" progressValue={summary.consumed.fat_g} progressTarget={dateTargets.targets?.fat_g} />
+            </View>
+            <View style={styles.fiberLine}>
+              <Text style={styles.fiberLabel}>Fiber</Text>
+              <Text style={styles.fiberValue}>{formatFiberAmount(summary.consumed.fiber_g)}</Text>
+            </View>
+          </Surface>
         </View>
-      )}
+      ) : null}
 
-      {summary && (
-        <>
-          <View style={styles.summaryCard}>
-            <Text style={styles.summaryTitle}>Daily Nutrition Summary</Text>
-            
-            <View style={styles.summaryRow}>
-              <View style={styles.summaryColumn}>
-                <Text style={styles.summaryLabel}>Calories</Text>
-                <Text style={styles.summaryValue}>{formatNumber(summary.consumed.calories)} kcal</Text>
-                {summary.targets && summary.remaining && (
-                  <Text style={styles.summaryTarget}>
-                    Target: {formatNumber(summary.targets.calories)} | Rem: {formatNumber(summary.remaining.calories)}
-                  </Text>
-                )}
+      {hasCurrentData ? <View style={styles.mealSections}>
+        <SectionHeader title="Logged meals" />
+        {MEAL_SECTION_NAMES.map((mealType) => {
+          const mealEntries = getMealEntries(mealType);
+          const mealCalories = getMealSectionCalories(mealEntries);
+          return (
+            <Surface key={mealType} padded={false} style={styles.mealSection}>
+              <View style={styles.mealSectionHeader}>
+                <View style={styles.mealSectionTitleWrap}>
+                  <Text style={styles.mealTypeTitle} accessibilityRole="header">{mealType}</Text>
+                  {mealEntries.length ? (
+                    <Text style={styles.mealTotal}>{formatNutritionNumber(mealCalories, { maximumFractionDigits: 0 })} kcal</Text>
+                  ) : null}
+                </View>
+                <TouchableOpacity
+                    style={styles.addMealAction}
+                    onPress={() => {
+                      setAddMealTypeName(mealType);
+                      setShowAddForm(true);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Add food to ${mealType.toLowerCase()}`}
+                    activeOpacity={0.72}
+                  >
+                    <AppIcon name="plus" color={colors.accent} size={20} />
+                    <Text style={styles.addMealText}>Add food</Text>
+                  </TouchableOpacity>
               </View>
-              <View style={styles.summaryColumn}>
-                <Text style={styles.summaryLabel}>Protein</Text>
-                <Text style={styles.summaryValue}>{formatNumber(summary.consumed.protein_g)}g</Text>
-                {summary.targets && summary.remaining && (
-                  <Text style={styles.summaryTarget}>
-                    Target: {formatNumber(summary.targets.protein_g)}g | Rem: {formatNumber(summary.remaining.protein_g)}g
-                  </Text>
-                )}
-              </View>
-            </View>
-
-            <View style={styles.summaryRow}>
-              <View style={styles.summaryColumn}>
-                <Text style={styles.summaryLabel}>Carbs</Text>
-                <Text style={styles.summaryValue}>{formatNumber(summary.consumed.carbohydrates_g)}g</Text>
-                {summary.targets && summary.remaining && (
-                  <Text style={styles.summaryTarget}>
-                    Target: {formatNumber(summary.targets.carbohydrates_g)}g | Rem: {formatNumber(summary.remaining.carbohydrates_g)}g
-                  </Text>
-                )}
-              </View>
-              <View style={styles.summaryColumn}>
-                <Text style={styles.summaryLabel}>Fat</Text>
-                <Text style={styles.summaryValue}>{formatNumber(summary.consumed.fat_g)}g</Text>
-                {summary.targets && summary.remaining && (
-                  <Text style={styles.summaryTarget}>
-                    Target: {formatNumber(summary.targets.fat_g)}g | Rem: {formatNumber(summary.remaining.fat_g)}g
-                  </Text>
-                )}
-              </View>
-            </View>
-
-            <View style={styles.summaryRowFull}>
-              <Text style={styles.summaryLabel}>Fiber</Text>
-              <Text style={styles.summaryValue}>{formatNumber(summary.consumed.fiber_g)}g</Text>
-            </View>
-          </View>
-
-          {Object.keys(mealsByType).length === 0 ? (
-            <View style={styles.emptyContainer}>
-              <Text style={styles.emptyText}>No meals logged for this day</Text>
-            </View>
-          ) : (
-            <View style={styles.mealsContainer}>
-              {["Breakfast", "Lunch", "Dinner", "Snacks"].map((mealType) => {
-                const mealEntries = mealsByType[mealType] || [];
-                if (mealEntries.length === 0) return null;
-
-                return (
-                  <View key={mealType} style={styles.mealTypeSection}>
-                    <Text style={styles.mealTypeTitle}>{mealType}</Text>
-                    {mealEntries.map((entry) => (
-                      <View key={entry.id} style={styles.mealEntry}>
-                        <View style={styles.mealEntryContent}>
-                          <Text style={styles.mealFoodName}>{entry.food_name}</Text>
-                          <Text style={styles.mealQuantity}>
-                            {entry.quantity_value} {entry.quantity_unit}
-                          </Text>
-                          <View style={styles.mealNutrition}>
-                            <Text style={styles.mealNutritionItem}>
-                              {formatNumber(entry.calories)} kcal
-                            </Text>
-                            <Text style={styles.mealNutritionItem}>
-                              P: {formatNumber(entry.protein_g)}g
-                            </Text>
-                            <Text style={styles.mealNutritionItem}>
-                              C: {formatNumber(entry.carbohydrates_g)}g
-                            </Text>
-                            <Text style={styles.mealNutritionItem}>
-                              F: {formatNumber(entry.fat_g)}g
-                            </Text>
-                          </View>
-                        </View>
-                        <View style={styles.mealActions}>
-                          <TouchableOpacity
-                            style={styles.editButton}
-                            onPress={() => handleEditMeal(entry.id)}
-                          >
-                            <Text style={styles.actionButtonText}>Edit</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={styles.deleteButton}
-                            onPress={() => handleDeleteMeal(entry.id)}
-                          >
-                            <Text style={styles.actionButtonText}>Delete</Text>
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-                    ))}
+              {mealEntries.length === 0 ? (
+                <View style={styles.emptyMeal}>
+                  <Text style={styles.emptyMealText}>No food logged yet</Text>
+                </View>
+              ) : mealEntries.map((entry, index) => (
+                <View key={entry.id} style={[styles.mealEntry, index > 0 && styles.mealEntryDivider]}>
+                  <View style={styles.mealEntryContent}>
+                    <Text style={styles.mealFoodName}>{entry.food_name}</Text>
+                    <Text style={styles.mealQuantity}>
+                      {formatNutritionNumber(entry.quantity_value, { maximumFractionDigits: 2 })} {entry.quantity_unit}
+                    </Text>
+                    <View style={styles.mealNutrition}>
+                      <Text style={styles.mealCalories}>{formatNutritionNumber(entry.calories, { maximumFractionDigits: 0 })} kcal</Text>
+                      <Text style={styles.mealNutritionItem}>P {formatNutritionNumber(entry.protein_g)} g</Text>
+                      <Text style={styles.mealNutritionItem}>C {formatNutritionNumber(entry.carbohydrates_g)} g</Text>
+                      <Text style={styles.mealNutritionItem}>F {formatNutritionNumber(entry.fat_g)} g</Text>
+                    </View>
                   </View>
-                );
-              })}
-            </View>
-          )}
-
-          {isToday && (
-            <TouchableOpacity
-              style={styles.addButton}
-              onPress={() => setShowAddForm(true)}
-            >
-              <Text style={styles.addButtonText}>+ Add Meal</Text>
-            </TouchableOpacity>
-          )}
-        </>
-      )}
+                  <View style={styles.mealActions}>
+                    <TouchableOpacity style={styles.rowAction} onPress={() => handleEditMeal(entry.id)} activeOpacity={0.72} accessibilityRole="button" accessibilityLabel={`Edit ${entry.food_name}`}>
+                      <Text style={styles.rowActionText}>Edit</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={[styles.rowAction, styles.rowActionDeleteSurface]} onPress={() => handleDeleteMeal(entry.id)} activeOpacity={0.72} accessibilityRole="button" accessibilityLabel={`Delete ${entry.food_name}`}>
+                      <Text style={styles.rowActionDeleteText}>Delete</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ))}
+            </Surface>
+          );
+        })}
+      </View> : null}
     </ScrollView>
   );
 };
@@ -313,6 +335,7 @@ export const MealTrackingScreen: React.FC<MealTrackingScreenProps> = ({ onBack }
 interface AddMealFormProps {
   selectedDate: string;
   editingEntryId: number | null;
+  initialMealTypeName?: string;
   onComplete: () => void;
   onCancel: () => void;
 }
@@ -320,6 +343,7 @@ interface AddMealFormProps {
 const AddMealForm: React.FC<AddMealFormProps> = ({
   selectedDate,
   editingEntryId,
+  initialMealTypeName,
   onComplete,
   onCancel,
 }) => {
@@ -332,7 +356,12 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [editingEntry, setEditingEntry] = useState<MealEntryWithDetails | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchAttempt, setSearchAttempt] = useState(0);
+  const searchGate = useRef(new LatestRequestGate());
+  const selectedDatePresentation = getMealDatePresentation(selectedDate, getTodayDateString());
 
   useEffect(() => {
     loadInitialData();
@@ -341,13 +370,17 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
   const loadInitialData = async () => {
     try {
       setIsLoading(true);
+      setError(null);
       const types = await mealClient.getMealTypes();
       setMealTypes(types);
-      setSelectedMealType(types[0] || null);
+      const normalizeMealName = (name: string) => name.toLowerCase().replace(/s$/, "");
+      const preferredMealType = initialMealTypeName
+        ? types.find((type) => normalizeMealName(type.name) === normalizeMealName(initialMealTypeName))
+        : undefined;
+      setSelectedMealType(preferredMealType || types[0] || null);
 
       if (editingEntryId) {
         const entry = await mealClient.getMealEntryById(editingEntryId);
-        setEditingEntry(entry);
         const mealType = types.find((t) => t.id === entry.meal_type_id);
         setSelectedMealType(mealType || types[0]);
         setQuantity(entry.quantity_value.toString());
@@ -374,19 +407,35 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
     }
   };
 
-  const searchFoods = async (query: string) => {
-    if (query.length < 1) {
+  useEffect(() => {
+    const query = searchQuery.trim();
+    const request = searchGate.current.begin();
+    setSearchError(null);
+
+    if (!query || (selectedFood && selectedFood.name === searchQuery)) {
       setFoods([]);
-      return;
+      setSearchLoading(false);
+      return () => searchGate.current.invalidate();
     }
 
-    try {
-      const result = await foodClient.searchFoods(query, undefined, 30);
-      setFoods(result.foods);
-    } catch (err) {
-      console.error("Search failed:", err);
-    }
-  };
+    setFoods([]);
+    setSearchLoading(true);
+    const cancelDebounce = scheduleDebouncedTask(() => {
+      void runLatestRequest(
+        request,
+        searchGate.current,
+        () => foodClient.searchFoods(query, undefined, 30),
+        (result) => setFoods(result.foods),
+        (err) => setSearchError(err instanceof Error ? err.message : "Food search failed. Please try again."),
+        () => setSearchLoading(false),
+      );
+    }, DEBOUNCED_SEARCH_DELAY_MS);
+
+    return () => {
+      cancelDebounce();
+      searchGate.current.invalidate();
+    };
+  }, [searchQuery, selectedFood, searchAttempt]);
 
   const handleSave = async () => {
     if (!selectedMealType || !selectedFood || !quantity) {
@@ -395,6 +444,7 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
     }
 
     setIsSaving(true);
+    setSaveError(null);
     try {
       if (editingEntryId) {
         await mealClient.updateMealEntry(
@@ -417,34 +467,38 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
       onComplete();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to save meal";
-      Alert.alert("Error", message);
+      setSaveError(message);
     } finally {
       setIsSaving(false);
     }
   };
 
   if (isLoading) {
-    return (
-      <View style={styles.container}>
-        <ActivityIndicator size="large" color="#007AFF" />
-      </View>
-    );
+    return <View style={styles.loadingContainer}><LoadingState label="Preparing food entry…" /></View>;
   }
 
   return (
-    <ScrollView style={styles.container}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={onCancel}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.formContent}
+      showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+    >
+      <View style={styles.formHeader}>
+        <TouchableOpacity onPress={onCancel} style={styles.cancelAction} accessibilityRole="button">
           <Text style={styles.cancelButton}>Cancel</Text>
         </TouchableOpacity>
-        <Text style={styles.title}>{editingEntryId ? "Edit Meal" : "Add Meal"}</Text>
+        <PageHeader
+          title={editingEntryId ? "Edit food" : "Add food"}
+          subtitle={selectedDatePresentation.relativeLabel
+            ? `${selectedDatePresentation.relativeLabel} · ${selectedDatePresentation.dateText}`
+            : selectedDatePresentation.dateText}
+          style={styles.formPageHeader}
+        />
       </View>
 
-      {error && (
-        <View style={styles.errorContainer}>
-          <Text style={styles.errorText}>{error}</Text>
-        </View>
-      )}
+      {error ? <StatePanel kind="error" title="Couldn’t load meal details" message={error} /> : null}
+      {error ? <PrimaryButton label="Retry" onPress={() => void loadInitialData()} /> : null}
 
       <View style={styles.formSection}>
         <Text style={styles.label}>Meal Type</Text>
@@ -457,6 +511,9 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
                 selectedMealType?.id === type.id && styles.mealTypeButtonActive,
               ]}
               onPress={() => setSelectedMealType(type)}
+              accessibilityRole="radio"
+              accessibilityLabel={type.name}
+              accessibilityState={{ selected: selectedMealType?.id === type.id }}
             >
               <Text
                 style={[
@@ -478,10 +535,25 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
           placeholder="Search food..."
           value={searchQuery}
           onChangeText={(text) => {
+            setSelectedFood(null);
             setSearchQuery(text);
-            searchFoods(text);
           }}
         />
+
+        {searchLoading ? (
+          <View style={styles.searchStatus} accessibilityRole="progressbar" accessibilityLabel="Searching foods">
+            <ActivityIndicator size="small" color={colors.accent} />
+            <Text style={typography.caption}>Searching foods…</Text>
+          </View>
+        ) : null}
+        {searchError ? (
+          <StatePanel
+            kind="error"
+            title="Food search failed"
+            message={searchError}
+            action={<PrimaryButton label="Retry search" onPress={() => setSearchAttempt((attempt) => attempt + 1)} />}
+          />
+        ) : null}
 
         {selectedFood && (
           <View style={styles.selectedFoodBox}>
@@ -492,29 +564,31 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
           </View>
         )}
 
-        {foods.length > 0 && (
-          <FlatList
-            data={foods}
-            renderItem={({ item }) => (
+        {foods.length > 0 ? (
+          <View style={styles.foodList}>
+            {foods.map((food) => (
               <TouchableOpacity
+                key={food.id}
                 style={styles.foodSearchResult}
                 onPress={() => {
-                  setSelectedFood(item);
-                  setSearchQuery(item.name);
+                  setSelectedFood(food);
+                  setSearchQuery(food.name);
                   setFoods([]);
                 }}
+                accessibilityRole="button"
+                accessibilityLabel={`${food.name}, ${food.serving_size} ${food.serving_unit}`}
               >
-                <Text style={styles.foodName}>{item.name}</Text>
+                <Text style={styles.foodName}>{food.name}</Text>
                 <Text style={styles.foodServing}>
-                  {item.serving_size} {item.serving_unit}
+                  {food.serving_size} {food.serving_unit}
                 </Text>
               </TouchableOpacity>
-            )}
-            keyExtractor={(item) => item.id.toString()}
-            scrollEnabled={false}
-            style={styles.foodList}
-          />
-        )}
+            ))}
+          </View>
+        ) : null}
+        {!searchLoading && !searchError && searchQuery.trim().length > 0 && !selectedFood && foods.length === 0 ? (
+          <Text style={styles.searchEmpty}>No foods found. Try another search.</Text>
+        ) : null}
       </View>
 
       <View style={styles.formSection}>
@@ -530,327 +604,93 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
         />
       </View>
 
-      <TouchableOpacity
+      <PrimaryButton
         style={styles.saveButton}
         onPress={handleSave}
-        disabled={isSaving}
-      >
-        {isSaving ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <Text style={styles.saveButtonText}>
-            {editingEntryId ? "Update Meal" : "Add Meal"}
-          </Text>
-        )}
-      </TouchableOpacity>
+        loading={isSaving}
+        label={editingEntryId ? "Update meal" : "Add meal"}
+      />
+      {saveError ? <StatePanel kind="error" title="Couldn’t save food" message={saveError} /> : null}
     </ScrollView>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#fff",
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#eee",
-  },
-  backButton: {
-    fontSize: 24,
-    color: "#007AFF",
-    fontWeight: "600",
-    marginRight: 12,
-  },
-  cancelButton: {
-    fontSize: 16,
-    color: "#007AFF",
-    fontWeight: "600",
-  },
-  title: {
-    flex: 1,
-    fontSize: 24,
-    fontWeight: "bold",
-    color: "#333",
-  },
-  dateNav: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: "#f5f5f5",
-  },
-  dateNavButton: {
-    fontSize: 16,
-    color: "#007AFF",
-    fontWeight: "600",
-  },
-  disabled: {
-    color: "#ccc",
-  },
-  dateText: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#333",
-  },
-  errorContainer: {
-    backgroundColor: "#FFE5E5",
-    padding: 12,
-    margin: 12,
-    borderRadius: 8,
-    borderLeftWidth: 4,
-    borderLeftColor: "#FF3B30",
-  },
-  errorText: {
-    color: "#FF3B30",
-    fontSize: 14,
-  },
-  summaryCard: {
-    margin: 16,
-    padding: 16,
-    backgroundColor: "#f9f9f9",
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#eee",
-  },
-  summaryTitle: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#333",
-    marginBottom: 12,
-    paddingBottom: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: "#eee",
-  },
-  summaryRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginBottom: 12,
-  },
-  summaryRowFull: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-  },
-  summaryColumn: {
-    flex: 1,
-  },
-  summaryLabel: {
-    fontSize: 12,
-    color: "#666",
-    marginBottom: 4,
-  },
-  summaryValue: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#007AFF",
-    marginBottom: 2,
-  },
-  summaryTarget: {
-    fontSize: 11,
-    color: "#999",
-  },
-  emptyContainer: {
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 40,
-  },
-  emptyText: {
-    fontSize: 16,
-    color: "#999",
-  },
-  mealsContainer: {
-    paddingHorizontal: 16,
-  },
-  mealTypeSection: {
-    marginBottom: 16,
-  },
-  mealTypeTitle: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#333",
-    marginBottom: 8,
-    paddingBottom: 4,
-    borderBottomWidth: 1,
-    borderBottomColor: "#ddd",
-  },
-  mealEntry: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    backgroundColor: "#f9f9f9",
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: "#eee",
-  },
-  mealEntryContent: {
-    flex: 1,
-  },
-  mealFoodName: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#333",
-    marginBottom: 4,
-  },
-  mealQuantity: {
-    fontSize: 12,
-    color: "#666",
-    marginBottom: 4,
-  },
-  mealNutrition: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  mealNutritionItem: {
-    fontSize: 11,
-    color: "#666",
-    backgroundColor: "#fff",
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-    overflow: "hidden",
-  },
-  mealActions: {
-    justifyContent: "center",
-    gap: 4,
-  },
-  editButton: {
-    backgroundColor: "#34C759",
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 4,
-  },
-  deleteButton: {
-    backgroundColor: "#FF3B30",
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 4,
-  },
-  actionButtonText: {
-    color: "#fff",
-    fontSize: 12,
-    fontWeight: "600",
-    textAlign: "center",
-  },
-  addButton: {
-    marginHorizontal: 16,
-    marginVertical: 20,
-    paddingVertical: 14,
-    backgroundColor: "#5856D6",
-    borderRadius: 8,
-    alignItems: "center",
-  },
-  addButtonText: {
-    color: "#fff",
-    fontSize: 16,
-    fontWeight: "600",
-  },
-  formSection: {
-    marginHorizontal: 16,
-    marginTop: 16,
-    marginBottom: 12,
-  },
-  label: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#333",
-    marginBottom: 8,
-  },
-  mealTypeButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: "#f0f0f0",
-    marginRight: 8,
-  },
-  mealTypeButtonActive: {
-    backgroundColor: "#007AFF",
-  },
-  mealTypeButtonText: {
-    fontSize: 12,
-    color: "#666",
-    fontWeight: "500",
-  },
-  mealTypeButtonTextActive: {
-    color: "#fff",
-  },
-  searchInput: {
-    borderWidth: 1,
-    borderColor: "#ddd",
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 16,
-    color: "#333",
-    marginBottom: 8,
-  },
-  selectedFoodBox: {
-    backgroundColor: "#E3F2FD",
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 8,
-    borderLeftWidth: 4,
-    borderLeftColor: "#007AFF",
-  },
-  selectedFoodName: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#007AFF",
-    marginBottom: 2,
-  },
-  selectedFoodServing: {
-    fontSize: 12,
-    color: "#666",
-  },
-  foodList: {
-    maxHeight: 200,
-    marginBottom: 8,
-  },
-  foodSearchResult: {
-    backgroundColor: "#f5f5f5",
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 4,
-    borderWidth: 1,
-    borderColor: "#eee",
-  },
-  foodName: {
-    fontSize: 14,
-    fontWeight: "500",
-    color: "#333",
-    marginBottom: 2,
-  },
-  foodServing: {
-    fontSize: 12,
-    color: "#999",
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: "#ddd",
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 16,
-    color: "#333",
-  },
-  saveButton: {
-    marginHorizontal: 16,
-    marginVertical: 20,
-    paddingVertical: 14,
-    backgroundColor: "#007AFF",
-    borderRadius: 8,
-    alignItems: "center",
-  },
-  saveButtonText: {
-    color: "#fff",
-    fontSize: 16,
-    fontWeight: "600",
-  },
+  container: { flex: 1, backgroundColor: colors.background },
+  loadingContainer: { flex: 1, backgroundColor: colors.background, alignItems: "center", justifyContent: "center", padding: spacing.xl },
+  diaryContent: { paddingHorizontal: spacing.screen, paddingTop: spacing.md, paddingBottom: spacing.xl, gap: spacing.md },
+  dateNav: { minHeight: 72, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radii.card },
+  dateNavButton: { width: sizes.touchTarget, height: sizes.touchTarget, alignItems: "center", justifyContent: "center", borderRadius: radii.pill, backgroundColor: colors.accentTint },
+  dateNavButtonDisabled: { backgroundColor: colors.disabledSurface },
+  nextArrow: { transform: [{ rotate: "180deg" }] },
+  dateCenter: { flex: 1, minWidth: 0, alignItems: "center", gap: spacing.xxs, paddingHorizontal: spacing.xs },
+  dateCaption: { fontFamily: fontFamilies.bold, fontSize: sizes.caption, lineHeight: sizes.captionLine, color: colors.accent, fontWeight: "700", letterSpacing: 0.4 },
+  dateText: { fontFamily: fontFamilies.bold, fontSize: sizes.body, lineHeight: sizes.bodyLine, color: colors.textPrimary, fontWeight: "700", textAlign: "center", flexShrink: 1 },
+  summarySection: { gap: spacing.sm },
+  summaryCard: { gap: spacing.md },
+  calorieSummary: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
+  calorieSummaryMain: { flex: 1, minWidth: 0, gap: spacing.xxs },
+  calorieSummarySide: { maxWidth: "48%", alignItems: "flex-end", gap: spacing.xxs },
+  calorieConsumedValue: { flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", columnGap: spacing.xs },
+  calorieBalanceValue: { flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", justifyContent: "flex-end", columnGap: spacing.xxs },
+  summaryLabel: { ...typography.secondary, fontWeight: "600" },
+  calorieValue: { fontFamily: fontFamilies.extraBold, fontSize: sizes.nutritionValue, lineHeight: sizes.nutritionValueLine, fontWeight: "800", color: colors.textPrimary, fontVariant: ["tabular-nums"] },
+  remainingValue: { fontFamily: fontFamilies.bold, fontSize: sizes.macroValue, lineHeight: sizes.macroValueLine, fontWeight: "700", color: colors.accent, fontVariant: ["tabular-nums"] },
+  calorieBalanceNormal: { color: colors.accent },
+  calorieBalanceReached: { color: colors.success },
+  calorieBalanceOver: { color: colors.warning },
+  calorieUnit: { ...typography.caption },
+  targetLine: { ...typography.caption, textAlign: "right" },
+  targetStatusNotice: { ...typography.caption, color: colors.warning },
+  macroSummary: { flexDirection: "row", gap: spacing.xs, borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: spacing.md },
+  fiberLine: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: spacing.sm },
+  fiberLabel: { ...typography.caption },
+  fiberValue: { ...typography.caption, color: colors.textPrimary, fontFamily: fontFamilies.bold, fontWeight: "700" },
+  mealSections: { gap: spacing.md },
+  mealSection: { overflow: "hidden" },
+  mealSectionHeader: { minHeight: 64, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.divider },
+  mealSectionTitleWrap: { flex: 1, minWidth: 0, gap: spacing.xxs },
+  mealTypeTitle: { ...typography.cardTitle },
+  mealTotal: { alignSelf: "flex-start", color: colors.accent, backgroundColor: colors.accentTint, fontFamily: fontFamilies.bold, fontSize: sizes.caption, lineHeight: sizes.captionLine, fontWeight: "700", fontVariant: ["tabular-nums"], paddingHorizontal: spacing.xs, paddingVertical: 2, borderRadius: radii.pill },
+  addMealAction: { minHeight: sizes.touchTarget, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xxs, paddingHorizontal: spacing.sm, borderRadius: radii.pill, backgroundColor: colors.accentTint },
+  addMealText: { color: colors.accent, fontFamily: fontFamilies.bold, fontSize: sizes.secondary, lineHeight: sizes.secondaryLine, fontWeight: "700" },
+  emptyMeal: { minHeight: 40, justifyContent: "center", marginHorizontal: spacing.sm, marginVertical: spacing.xs, paddingHorizontal: spacing.md, borderRadius: radii.control, backgroundColor: colors.background },
+  emptyMealText: { ...typography.caption },
+  mealEntry: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.md },
+  mealEntryDivider: { borderTopWidth: 1, borderTopColor: colors.divider },
+  mealEntryContent: { flex: 1, minWidth: 0, gap: spacing.xxs },
+  mealFoodName: { ...typography.cardTitle, fontFamily: fontFamilies.bold, fontSize: 16, lineHeight: 22, flexShrink: 1 },
+  mealQuantity: { ...typography.caption },
+  mealNutrition: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.xs, marginTop: spacing.xxs },
+  mealCalories: { color: colors.accent, backgroundColor: colors.accentTint, borderRadius: radii.pill, paddingHorizontal: spacing.xs, paddingVertical: 2, fontFamily: fontFamilies.bold, fontSize: sizes.secondary, lineHeight: sizes.secondaryLine, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  mealNutritionItem: { fontFamily: fontFamilies.bold, fontSize: sizes.caption, lineHeight: sizes.captionLine, color: colors.textSecondary },
+  mealActions: { flexDirection: "row", alignItems: "center", gap: spacing.xxs },
+  rowAction: { minWidth: sizes.touchTarget, minHeight: sizes.touchTarget, justifyContent: "center", alignItems: "center", paddingHorizontal: spacing.xs, borderRadius: radii.control, backgroundColor: colors.accentTint },
+  rowActionDeleteSurface: { backgroundColor: colors.errorTint },
+  rowActionText: { color: colors.accent, fontFamily: fontFamilies.bold, fontSize: sizes.caption, lineHeight: sizes.captionLine, fontWeight: "700" },
+  rowActionDeleteText: { color: colors.error, fontFamily: fontFamilies.bold, fontSize: sizes.caption, lineHeight: sizes.captionLine, fontWeight: "700" },
+  formContent: { paddingHorizontal: spacing.screen, paddingTop: spacing.md, paddingBottom: spacing.xl, gap: spacing.lg },
+  formHeader: { gap: spacing.xs },
+  cancelAction: { alignSelf: "flex-start", minHeight: sizes.touchTarget, justifyContent: "center", paddingHorizontal: spacing.xs },
+  cancelButton: { color: colors.accent, fontFamily: fontFamilies.bold, fontSize: sizes.body, lineHeight: sizes.bodyLine, fontWeight: "700" },
+  formPageHeader: { minHeight: 0 },
+  formSection: { gap: spacing.sm },
+  label: { ...typography.secondary, color: colors.textPrimary, fontWeight: "700" },
+  mealTypeButton: { minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.md, borderRadius: radii.pill, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, marginRight: spacing.xs },
+  mealTypeButtonActive: { backgroundColor: colors.accentTint, borderColor: colors.accent },
+  mealTypeButtonText: { fontFamily: fontFamilies.medium, fontSize: sizes.secondary, lineHeight: sizes.secondaryLine, color: colors.textSecondary, fontWeight: "600" },
+  mealTypeButtonTextActive: { color: colors.accent, fontWeight: "700" },
+  searchInput: { minHeight: sizes.inputHeight, borderWidth: 1, borderColor: colors.border, borderRadius: radii.input, backgroundColor: colors.surface, paddingHorizontal: spacing.md, fontFamily: fontFamilies.regular, fontSize: sizes.body, color: colors.textPrimary },
+  refreshState: { paddingVertical: spacing.xs },
+  searchStatus: { minHeight: 40, flexDirection: "row", alignItems: "center", gap: spacing.xs, paddingHorizontal: spacing.xs },
+  searchEmpty: { ...typography.secondary, paddingHorizontal: spacing.xs, paddingVertical: spacing.sm },
+  selectedFoodBox: { padding: spacing.md, marginTop: spacing.xs, borderRadius: radii.control, borderWidth: 1, borderColor: colors.accent, backgroundColor: colors.accentTint, gap: spacing.xxs },
+  selectedFoodName: { ...typography.cardTitle, color: colors.accent },
+  selectedFoodServing: { ...typography.secondary },
+  foodList: { marginTop: spacing.xs },
+  foodSearchResult: { minHeight: 60, justifyContent: "center", paddingHorizontal: spacing.md, paddingVertical: spacing.sm, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.divider },
+  foodName: { ...typography.body, fontWeight: "600" },
+  foodServing: { ...typography.caption, marginTop: 2 },
+  input: { minHeight: sizes.inputHeight, borderWidth: 1, borderColor: colors.border, borderRadius: radii.input, backgroundColor: colors.surface, paddingHorizontal: spacing.md, fontFamily: fontFamilies.regular, fontSize: sizes.body, color: colors.textPrimary },
+  saveButton: { marginTop: spacing.sm },
 });

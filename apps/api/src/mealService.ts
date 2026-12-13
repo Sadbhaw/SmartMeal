@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import { NutritionTargetService } from "./nutritionTargetService.js";
 
 export interface MealEntry {
   id: number;
@@ -32,7 +33,7 @@ export interface DailyNutritionSummary {
     protein_g: number;
     carbohydrates_g: number;
     fat_g: number;
-    fiber_g: number;
+    fiber_g: number | null;
   };
   targets: {
     calories: number;
@@ -40,6 +41,8 @@ export interface DailyNutritionSummary {
     carbohydrates_g: number;
     fat_g: number;
   } | null;
+  target_status: "verified" | "unverified_legacy" | "unavailable";
+  target_snapshot_id: number | null;
   remaining: {
     calories: number;
     protein_g: number;
@@ -49,7 +52,8 @@ export interface DailyNutritionSummary {
 }
 
 export class MealService {
-  constructor(private pool: Pool) {}
+  private readonly targetService: NutritionTargetService;
+  constructor(private pool: Pool) { this.targetService = new NutritionTargetService(pool); }
 
   async createMealEntry(
     userId: number,
@@ -85,7 +89,9 @@ export class MealService {
     const protein = Math.round(food.protein_g * servingMultiplier * 100) / 100;
     const carbs = Math.round(food.carbohydrates_g * servingMultiplier * 100) / 100;
     const fat = Math.round(food.fat_g * servingMultiplier * 100) / 100;
-    const fiber = food.fiber_g ? Math.round(food.fiber_g * servingMultiplier * 100) / 100 : null;
+    const fiber = food.fiber_g !== null && food.fiber_g !== undefined
+      ? Math.round(food.fiber_g * servingMultiplier * 100) / 100
+      : null;
 
     // Insert meal entry with calculated nutrition
     const result = await this.pool.query(
@@ -195,7 +201,9 @@ export class MealService {
     const protein = Math.round(food.protein_g * servingMultiplier * 100) / 100;
     const carbs = Math.round(food.carbohydrates_g * servingMultiplier * 100) / 100;
     const fat = Math.round(food.fat_g * servingMultiplier * 100) / 100;
-    const fiber = food.fiber_g ? Math.round(food.fiber_g * servingMultiplier * 100) / 100 : null;
+    const fiber = food.fiber_g !== null && food.fiber_g !== undefined
+      ? Math.round(food.fiber_g * servingMultiplier * 100) / 100
+      : null;
 
     // Update entry
     const result = await this.pool.query(
@@ -252,7 +260,7 @@ export class MealService {
         COALESCE(SUM(protein_g), 0) as total_protein_g,
         COALESCE(SUM(carbohydrates_g), 0) as total_carbohydrates_g,
         COALESCE(SUM(fat_g), 0) as total_fat_g,
-        COALESCE(SUM(fiber_g), 0) as total_fiber_g
+        SUM(fiber_g) as total_fiber_g
        FROM meal_entries
        WHERE user_id = $1 AND logged_date = $2`,
       [userId, date]
@@ -263,24 +271,20 @@ export class MealService {
     const consumedProtein = parseFloat(consumed.total_protein_g);
     const consumedCarbs = parseFloat(consumed.total_carbohydrates_g);
     const consumedFat = parseFloat(consumed.total_fat_g);
-    const consumedFiber = parseFloat(consumed.total_fiber_g);
+    const consumedFiber = consumed.total_fiber_g === null
+      ? null
+      : parseFloat(consumed.total_fiber_g);
 
-    // Get user's profile targets
-    const profileResult = await this.pool.query(
-      `SELECT target_calories, target_protein_g, target_carbohydrates_g, target_fat_g
-       FROM user_profiles WHERE user_id = $1`,
-      [userId]
-    );
+    const snapshot = await this.targetService.resolveForDate(userId, date);
 
     let targets: DailyNutritionSummary["targets"] = null;
     let remaining: DailyNutritionSummary["remaining"] = null;
 
-    if (profileResult.rows.length > 0) {
-      const profile = profileResult.rows[0];
-      const targetCalories = parseFloat(profile.target_calories);
-      const targetProtein = parseFloat(profile.target_protein_g);
-      const targetCarbs = parseFloat(profile.target_carbohydrates_g);
-      const targetFat = parseFloat(profile.target_fat_g);
+    if (snapshot) {
+      const targetCalories = snapshot.target_calories;
+      const targetProtein = snapshot.target_protein_g;
+      const targetCarbs = snapshot.target_carbohydrates_g;
+      const targetFat = snapshot.target_fat_g;
 
       targets = {
         calories: targetCalories,
@@ -307,6 +311,8 @@ export class MealService {
         fiber_g: consumedFiber,
       },
       targets,
+      target_status: snapshot ? (snapshot.legacy_unverified ? "unverified_legacy" : "verified") : "unavailable",
+      target_snapshot_id: snapshot?.id ?? null,
       remaining,
     };
   }

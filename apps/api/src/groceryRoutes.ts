@@ -1,6 +1,6 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { Pool } from "pg";
-import { GroceryService } from "./groceryService.js";
+import { GroceryService, GroceryValidationError } from "./groceryService.js";
 import { authMiddleware, AuthenticatedRequest } from "./middleware.js";
 
 interface CreateGroceryItemBody {
@@ -53,6 +53,10 @@ const validateGroceryBody = (
 
   if (!body.quantity_unit || typeof body.quantity_unit !== "string") {
     return "quantity_unit is required";
+  }
+
+  if (body.quantity_unit.trim().length === 0 || body.quantity_unit.length > 50) {
+    return "quantity_unit must contain 1 to 50 non-whitespace characters";
   }
 
   if (body.food_id !== undefined && body.food_id !== null && !Number.isInteger(body.food_id)) {
@@ -189,6 +193,10 @@ export const groceryRoutes = (fastify: FastifyInstance, pool: Pool) => {
           data: item,
         });
       } catch (err) {
+        if (err instanceof GroceryValidationError) {
+          reply.code(400).send({ status: "error", message: err.message });
+          return;
+        }
         reply.code(500).send({
           status: "error",
           message: "Failed to create grocery item",
@@ -254,7 +262,9 @@ export const groceryRoutes = (fastify: FastifyInstance, pool: Pool) => {
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
-        if (message.includes("not found")) {
+        if (err instanceof GroceryValidationError) {
+          reply.code(400).send({ status: "error", message });
+        } else if (message.includes("not found")) {
           reply.code(404).send({
             status: "error",
             message,
