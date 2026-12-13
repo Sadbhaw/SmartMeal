@@ -1,5 +1,7 @@
 # SmartMeal P3.2 Body Measurements — Read-Only Integration Audit
 
+> Historical record. [Current R4 scope](R4_PROFILE_SCOPE.md) supersedes tracking workflows, routes and file references here.
+
 ## Evidence labels and scope
 
 - **[Verified in source]** means confirmed by current repository source or test definitions. No database execution was used.

@@ -1,5 +1,7 @@
 # P2.1 Database and Test Safety Audit
 
+> Historical record. [Current R4 scope](R4_PROFILE_SCOPE.md) supersedes tracking workflows, routes and file references here.
+
 **Scope:** read-only database investigation, test isolation audit, and P2 source risk review. No implementation fixes were made.
 
 ## 1. Executive summary

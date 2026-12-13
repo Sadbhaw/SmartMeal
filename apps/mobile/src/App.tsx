@@ -1,3 +1,4 @@
+import { authScreen } from "./authForm";
 import React, { useState, useEffect, useMemo } from "react";
 import { BackHandler, PanResponder, Platform, StatusBar as NativeStatusBar, StyleSheet, Text, View, ActivityIndicator, TouchableOpacity } from "react-native";
 import { StatusBar } from "expo-status-bar";
@@ -31,7 +32,8 @@ import {
 type Screen = "profile-form" | "tabs" | "food-search" | "food-detail" | "recommendations" | "meal-plan-food-search";
 
 const MainFlow: React.FC = () => {
-  const { userEmail, logout, isLoading: authLoading } = useAuth();
+  const { logout, isLoading: authLoading } = useAuth();
+  const [profileLoading, setProfileLoading] = useState(true);
   const [profileData, setProfileData] = useState<ProfileData | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +73,7 @@ const MainFlow: React.FC = () => {
   }, []);
 
   const loadProfile = async () => {
+    setProfileLoading(true);
     try {
       setError(null);
       const profile = await profileClient.getProfile();
@@ -80,7 +83,14 @@ const MainFlow: React.FC = () => {
       const message = err instanceof Error ? err.message : "Unknown error";
       setError(message);
       setProfileData(null);
+    } finally {
+      setProfileLoading(false);
     }
+  };
+
+  const cancelProfileEdit = () => {
+    setIsEditing(false);
+    setCurrentScreen("tabs");
   };
 
   const handleProfileSaved = (profile: ProfileData) => {
@@ -131,10 +141,6 @@ const MainFlow: React.FC = () => {
     }
   };
 
-  const handleOpenFoodSearch = () => {
-    setCurrentScreen("food-search");
-  };
-
   const handleFoodSelected = (food: Food) => {
     setSelectedFood(food);
     setCurrentScreen("food-detail");
@@ -162,10 +168,6 @@ const MainFlow: React.FC = () => {
 
   const handleBackFromInventory = () => {
     handleSelectTab("home");
-  };
-
-  const handleOpenShoppingList = () => {
-    openGroceriesSection("shopping-list");
   };
 
   const handleBackFromShoppingList = () => {
@@ -235,8 +237,7 @@ const MainFlow: React.FC = () => {
     if (authLoading) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (isEditing) {
-        setIsEditing(false);
-        setCurrentScreen("tabs");
+        cancelProfileEdit();
         return true;
       }
       if (currentScreen === "food-detail") {
@@ -279,6 +280,7 @@ const MainFlow: React.FC = () => {
       <ProfileFormScreen
         initialProfile={isEditing ? profileData : null}
         onProfileSaved={handleProfileSaved}
+        onCancel={cancelProfileEdit}
       />
     );
   }
@@ -370,16 +372,11 @@ const MainFlow: React.FC = () => {
       <ProfileDisplayScreen
         profile={profileData}
         profileError={error}
+        loading={profileLoading}
         onRetryProfile={loadProfile}
         onProfileChanged={handleProfileChanged}
         onEdit={handleEdit}
         onLogout={handleLogout}
-        onOpenFoodSearch={handleOpenFoodSearch}
-        onOpenMealTracking={handleOpenMealTracking}
-        onOpenInventory={handleOpenInventory}
-        onOpenShoppingList={handleOpenShoppingList}
-        onOpenRecommendations={handleOpenRecommendations}
-        onOpenMealPlan={handleOpenMealPlan}
       />
     );
   };
@@ -423,7 +420,8 @@ const AuthFlow: React.FC = () => {
   const [isLogin, setIsLogin] = useState(true);
   const { isAuthenticated, isLoading } = useAuth();
 
-  if (isLoading) {
+  const screen = authScreen(isLoading, isAuthenticated);
+  if (screen === "loading") {
     return (
       <View style={styles.container}>
         <ActivityIndicator size="large" color={colors.accent} />
@@ -431,7 +429,7 @@ const AuthFlow: React.FC = () => {
     );
   }
 
-  if (isAuthenticated) {
+  if (screen === "main") {
     return <MainFlow />;
   }
 

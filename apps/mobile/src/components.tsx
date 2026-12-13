@@ -11,7 +11,6 @@ import {
   TouchableOpacity,
   View,
   ViewStyle,
-  useWindowDimensions,
 } from "react-native";
 import { fontFamilies, colors, radii, sizes, spacing, typography } from "./theme";
 import { formatNutritionNumber } from "./formatNutritionNumber";
@@ -53,7 +52,7 @@ export const SectionHeader: React.FC<{
   style?: StyleProp<ViewStyle>;
 }> = ({ title, actionLabel, onAction, style }) => (
   <View style={[styles.sectionHeader, style]}>
-    <Text style={typography.sectionTitle} accessibilityRole="header">{title}</Text>
+    <Text style={[typography.sectionTitle, { flexShrink: 1 }]} accessibilityRole="header">{title}</Text>
     {actionLabel && onAction ? (
       <TouchableOpacity onPress={onAction} style={styles.textAction} accessibilityRole="button">
         <Text style={styles.textActionLabel}>{actionLabel}</Text>
@@ -212,6 +211,16 @@ export const AppIcon: React.FC<{ name: AppIconName; color?: string; size?: numbe
   );
 };
 
+export function AddFoodButton({ meal, onPress }: { meal: string; onPress: () => void }) {
+  return (
+    <TouchableOpacity style={styles.addFood} accessibilityRole="button"
+      accessibilityLabel={`Add food to ${meal.toLowerCase()}`} activeOpacity={0.72} onPress={onPress}>
+      <AppIcon name="plus" color={colors.accent} size={20} />
+      <Text style={styles.addFoodLabel}>Add food</Text>
+    </TouchableOpacity>
+  );
+}
+
 export const IconButton: React.FC<{
   icon: AppIconName;
   label: string;
@@ -240,15 +249,15 @@ export const BottomNavigation: React.FC<{
   selected: AppTabName;
   onSelect: (tab: AppTabName) => void;
 }> = ({ selected, onSelect }) => {
-  const { width } = useWindowDimensions();
-  const itemWidth = Math.max(0, (width - spacing.md * 2 - spacing.xs * 2) / tabItems.length);
+  const [width, setWidth] = React.useState(0);
+  const itemWidth = Math.max(0, (width - spacing.xxs * 2) / tabItems.length);
   const indicatorX = React.useRef(new Animated.Value(tabItems.findIndex((item) => item.name === selected) * itemWidth)).current;
   React.useEffect(() => {
     Animated.spring(indicatorX, { toValue: tabItems.findIndex((item) => item.name === selected) * itemWidth, useNativeDriver: true, speed: 24, bounciness: 2 }).start();
   }, [selected, itemWidth, indicatorX]);
   return (
   <View style={styles.bottomNavigationOuter}>
-  <View style={styles.bottomNavigation} accessibilityRole="tablist">
+  <View style={styles.bottomNavigation} onLayout={event => setWidth(event.nativeEvent.layout.width)} accessibilityRole="tablist">
     <Animated.View pointerEvents="none" style={[styles.tabSelectionPill, { width: itemWidth, transform: [{ translateX: indicatorX }] }]} />
     {tabItems.map((item) => {
       const isSelected = selected === item.name;
@@ -259,7 +268,7 @@ export const BottomNavigation: React.FC<{
           accessibilityLabel={item.label}
           accessibilityState={{ selected: isSelected }}
           onPress={() => onSelect(item.name)}
-          style={[styles.tabItem, { width: itemWidth }]}
+          style={styles.tabItem}
         >
           <AppIcon name={item.icon} size={24} color={isSelected ? colors.accent : colors.textSecondary} />
           <Text style={[styles.tabLabel, isSelected ? styles.tabLabelSelected : styles.tabLabelUnselected]}>
@@ -328,7 +337,7 @@ export const StatePanel: React.FC<{
   style?: StyleProp<ViewStyle>;
 }> = ({ kind, title, message, action, style }) => (
   <View style={[styles.statePanel, stateStyles[kind], style]}>
-    <Text style={styles.stateTitle}>{title}</Text>
+    <Text accessibilityRole={kind === "error" ? "alert" : "header"} style={styles.stateTitle}>{title}</Text>
     {message ? <Text style={styles.stateMessage}>{message}</Text> : null}
     {action ? <View style={styles.stateAction}>{action}</View> : null}
   </View>
@@ -337,7 +346,7 @@ export const StatePanel: React.FC<{
 export const LoadingState: React.FC<{ label?: string; style?: StyleProp<ViewStyle> }> = ({
   label = "Loading…", style,
 }) => (
-  <View accessibilityRole="progressbar" accessibilityLabel={label} style={[styles.loadingState, style]}>
+  <View accessibilityRole="progressbar" accessibilityState={{ busy: true }} accessibilityLabel={label} style={[styles.loadingState, style]}>
     <ActivityIndicator color={colors.accent} />
     <Text style={styles.loadingLabel}>{label}</Text>
   </View>
@@ -355,21 +364,25 @@ const styles = StyleSheet.create({
   pageHeader: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.md },
   headerText: { flex: 1 },
   headerSubtitle: { marginTop: spacing.xxs },
-  sectionHeader: { minHeight: 32, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
+  sectionHeader: { flexWrap: "wrap", minHeight: 32, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
   textAction: { minHeight: sizes.touchTarget, justifyContent: "center", paddingHorizontal: spacing.xs },
   textActionLabel: { fontFamily: fontFamilies.bold, fontSize: sizes.body, lineHeight: sizes.bodyLine, color: colors.accent, fontWeight: "700" },
   surface: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radii.card },
   surfacePadded: { padding: spacing.md },
+  addFood: { minHeight: sizes.touchTarget, flexDirection: "row", alignItems: "center", justifyContent: "center",
+    gap: spacing.xxs, paddingHorizontal: spacing.sm, paddingVertical: spacing.xxs, borderRadius: radii.pill,
+    backgroundColor: colors.accentTint, borderColor: colors.accent, borderWidth: 1 },
+  addFoodLabel: { ...typography.secondary, color: colors.accent, fontFamily: fontFamilies.bold, flexShrink: 1 },
   primaryButton: { minHeight: sizes.buttonHeight, borderRadius: radii.control, backgroundColor: colors.textPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.lg },
-  primaryButtonLabel: { color: colors.inverseText, fontFamily: fontFamilies.bold, fontSize: sizes.body, lineHeight: sizes.bodyLine, fontWeight: "700" },
+  primaryButtonLabel: { textAlign: "center", flexShrink: 1, color: colors.inverseText, fontFamily: fontFamilies.bold, fontSize: sizes.body, lineHeight: sizes.bodyLine, fontWeight: "700" },
   buttonDisabled: { backgroundColor: colors.textSecondary, opacity: 0.78 },
   secondaryButton: { minHeight: sizes.secondaryButtonHeight, borderRadius: radii.control, borderWidth: 1.5, borderColor: colors.accent, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
-  secondaryButtonLabel: { color: colors.accent, fontFamily: fontFamilies.bold, fontSize: sizes.body, lineHeight: sizes.bodyLine, fontWeight: "700" },
+  secondaryButtonLabel: { textAlign: "center", flexShrink: 1, color: colors.accent, fontFamily: fontFamilies.bold, fontSize: sizes.body, lineHeight: sizes.bodyLine, fontWeight: "700" },
   secondaryDisabled: { backgroundColor: colors.disabledSurface, borderColor: colors.border },
   iconButton: { width: sizes.touchTarget, height: sizes.touchTarget, alignItems: "center", justifyContent: "center", borderRadius: radii.pill },
   progressTrack: { height: sizes.progressHeight, backgroundColor: colors.track, borderRadius: radii.pill, overflow: "hidden" },
   progressFill: { height: "100%", borderRadius: radii.pill },
-  nutritionMetric: { flex: 1, gap: spacing.xxs },
+  nutritionMetric: { flexGrow: 1, flexBasis: 78, gap: spacing.xxs },
   metricValue: { fontFamily: fontFamilies.bold, fontSize: sizes.macroValue, lineHeight: sizes.macroValueLine, fontWeight: "800", color: colors.textPrimary, fontVariant: ["tabular-nums"] },
   metricTarget: { fontFamily: fontFamilies.medium, fontSize: sizes.caption, lineHeight: sizes.captionLine, fontWeight: "500", color: colors.textSecondary },
   statePanel: { borderWidth: 1, borderRadius: radii.card, padding: spacing.md, gap: spacing.xs },
@@ -377,11 +390,11 @@ const styles = StyleSheet.create({
   stateMessage: { ...typography.secondary },
   stateAction: { marginTop: spacing.xs, alignSelf: "flex-start" },
   loadingState: { minHeight: 72, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: spacing.sm },
-  loadingLabel: { ...typography.secondary },
+  loadingLabel: { flexShrink: 1, ...typography.secondary },
   bottomNavigationOuter: { height: sizes.tabBarContentHeight + spacing.sm, paddingHorizontal: spacing.sm, paddingTop: spacing.xxs, paddingBottom: spacing.xs, justifyContent: "center" },
   bottomNavigation: { height: sizes.tabBarContentHeight, flexDirection: "row", alignItems: "center", backgroundColor: colors.surface, borderRadius: radii.pill, padding: spacing.xxs, position: "relative", shadowColor: "#0B3029", shadowOpacity: 0.1, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 5 },
   tabSelectionPill: { position: "absolute", left: spacing.xxs, top: spacing.xxs, bottom: spacing.xxs, borderRadius: radii.pill, backgroundColor: colors.accentTint },
-  tabItem: { minWidth: 0, minHeight: sizes.touchTarget, height: sizes.tabBarContentHeight - spacing.xs * 2, alignItems: "center", justifyContent: "center", gap: 0, zIndex: 1 },
+  tabItem: { flex: 1, minWidth: 0, minHeight: sizes.touchTarget, height: sizes.tabBarContentHeight - spacing.xs * 2, alignItems: "center", justifyContent: "center", gap: 0, zIndex: 1 },
   tabLabel: { fontFamily: fontFamilies.bold, fontSize: sizes.caption, lineHeight: sizes.captionLine, textAlign: "center", includeFontPadding: false },
   tabLabelSelected: { fontFamily: fontFamilies.bold, color: colors.accent, fontWeight: "700" },
   tabLabelUnselected: { fontFamily: fontFamilies.medium, color: colors.textSecondary, fontWeight: "500" },

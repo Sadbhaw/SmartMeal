@@ -1,5 +1,7 @@
 # P2 Personalization Implementation Report
 
+> Historical record. [Current R4 scope](R4_PROFILE_SCOPE.md) supersedes tracking workflows, routes and file references here.
+
 ## Executive summary
 
 The P2 personalization service and API integration is implemented in the existing API. Authenticated services now manage measurements, primary goals, target snapshots, food preferences, lifestyle catalog access, purpose-specific consent events, onboarding progress, and recommendation feedback. Profile create/update work is transactional with primary-goal synchronization and immutable target snapshots. Daily nutrition summaries resolve the snapshot effective for the requested UTC date; recommendations require a verified target and create owned feedback contexts.

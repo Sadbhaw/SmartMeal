@@ -1,5 +1,7 @@
 # SmartMeal — P0 Personalization Architecture Audit
 
+> Historical record. [Current R4 scope](R4_PROFILE_SCOPE.md) supersedes tracking workflows, routes and file references here.
+
 **Audit type:** read-only investigation and proposed architecture. No application, database, API, dependency, configuration, or test files were changed for this audit. Based on the working tree inspected 6 November 2026. Migrations 006–010 and many feature files are untracked in this worktree; their presence here does not establish that they are committed or deployed.
 
 ## 1. Executive summary

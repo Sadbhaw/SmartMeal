@@ -1,153 +1,79 @@
 import React, { useState } from "react";
-import { StyleSheet, Text, View, TextInput, TouchableOpacity, ActivityIndicator, Alert } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useAuth } from "./AuthContext";
-import {fontFamilies,  colors, radii, sizes, spacing } from "./theme";
+import { createAuthSubmission, validateCredentials, type Credentials } from "./authForm";
+import { PrimaryButton, SecondaryButton } from "./components";
+import { colors, radii, sizes, spacing, typography } from "./theme";
 
-export const LoginScreen: React.FC<{ onSwitchToRegister: () => void }> = ({ onSwitchToRegister }) => {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const { login, isLoading } = useAuth();
+export const LoginScreen = ({ onSwitchToRegister }: { onSwitchToRegister: () => void }) =>
+  <AuthForm registering={false} onSwitch={onSwitchToRegister} />;
 
-  const handleLogin = async () => {
-    if (!email || !password) {
-      Alert.alert("Error", "Please enter email and password");
-      return;
-    }
+export const RegisterScreen = ({ onSwitchToLogin }: { onSwitchToLogin: () => void }) =>
+  <AuthForm registering onSwitch={onSwitchToLogin} />;
 
-    try {
-      await login(email, password);
-    } catch (error) {
-      Alert.alert("Login Failed", error instanceof Error ? error.message : "Unknown error");
-    }
-  };
+function AuthForm({ registering, onSwitch }: { registering: boolean; onSwitch: () => void }) {
+  const { login, register } = useAuth();
+  const [fields, setFields] = useState<Credentials>({ email: "", password: "", confirmation: "" });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [submit] = useState(createAuthSubmission);
+  const action = registering ? "Register" : "Log in";
 
-  return (
-    <View style={styles.container}>
-      <Text style={styles.title}>SmartMeal</Text>
-      <Text style={styles.subtitle}>Login</Text>
+  function handleSubmit() {
+    const problem = validateCredentials(fields, registering);
+    setError(problem);
+    if (problem) return;
+    void submit(fields, registering ? register : login, setBusy, (next, message) => {
+      setFields(next);
+      setError(message);
+    });
+  }
 
-      <TextInput
-        style={styles.input}
-        placeholder="Email"
-        placeholderTextColor="#999"
-        value={email}
-        onChangeText={setEmail}
-        editable={!isLoading}
-        keyboardType="email-address"
-        autoCapitalize="none"
-      />
-
-      <TextInput
-        style={styles.input}
-        placeholder="Password"
-        placeholderTextColor="#999"
-        value={password}
-        onChangeText={setPassword}
-        secureTextEntry
-        editable={!isLoading}
-      />
-
-      <TouchableOpacity style={styles.button} onPress={handleLogin} disabled={isLoading}>
-        {isLoading ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <Text style={styles.buttonText}>Login</Text>
-        )}
-      </TouchableOpacity>
-
-      <TouchableOpacity onPress={onSwitchToRegister} disabled={isLoading}>
-        <Text style={styles.link}>Don''t have an account? Register</Text>
-      </TouchableOpacity>
-    </View>
-  );
-};
-
-export const RegisterScreen: React.FC<{ onSwitchToLogin: () => void }> = ({ onSwitchToLogin }) => {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const { register, isLoading } = useAuth();
-
-  const handleRegister = async () => {
-    if (!email || !password || !confirmPassword) {
-      Alert.alert("Error", "Please fill in all fields");
-      return;
-    }
-
-    if (password !== confirmPassword) {
-      Alert.alert("Error", "Passwords do not match");
-      return;
-    }
-
-    if (password.length < 8) {
-      Alert.alert("Error", "Password must be at least 8 characters");
-      return;
-    }
-
-    try {
-      await register(email, password);
-    } catch (error) {
-      Alert.alert("Registration Failed", error instanceof Error ? error.message : "Unknown error");
-    }
-  };
+  function input(field: keyof Credentials, label: string) {
+    const email = field === "email";
+    const last = registering ? field === "confirmation" : field === "password";
+    return (
+      <View style={styles.group}>
+        <Text style={typography.secondary}>{label}</Text>
+        {registering && field === "password" && <Text style={typography.caption}>Use at least 8 characters.</Text>}
+        <TextInput accessibilityLabel={label} editable={!busy} value={fields[field]}
+          style={styles.input} autoCapitalize="none" autoCorrect={false}
+          autoComplete={email ? "email" : registering ? "new-password" : "current-password"}
+          keyboardType={email ? "email-address" : "default"} secureTextEntry={!email}
+          onChangeText={value => {
+            setFields(current => ({ ...current, [field]: value }));
+            setError(null);
+          }}
+          onSubmitEditing={last ? handleSubmit : undefined} />
+      </View>
+    );
+  }
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>SmartMeal</Text>
-      <Text style={styles.subtitle}>Register</Text>
-
-      <TextInput
-        style={styles.input}
-        placeholder="Email"
-        placeholderTextColor="#999"
-        value={email}
-        onChangeText={setEmail}
-        editable={!isLoading}
-        keyboardType="email-address"
-        autoCapitalize="none"
-      />
-
-      <TextInput
-        style={styles.input}
-        placeholder="Password (min 8 characters)"
-        placeholderTextColor="#999"
-        value={password}
-        onChangeText={setPassword}
-        secureTextEntry
-        editable={!isLoading}
-      />
-
-      <TextInput
-        style={styles.input}
-        placeholder="Confirm Password"
-        placeholderTextColor="#999"
-        value={confirmPassword}
-        onChangeText={setConfirmPassword}
-        secureTextEntry
-        editable={!isLoading}
-      />
-
-      <TouchableOpacity style={styles.button} onPress={handleRegister} disabled={isLoading}>
-        {isLoading ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <Text style={styles.buttonText}>Register</Text>
-        )}
-      </TouchableOpacity>
-
-      <TouchableOpacity onPress={onSwitchToLogin} disabled={isLoading}>
-        <Text style={styles.link}>Already have an account? Login</Text>
-      </TouchableOpacity>
-    </View>
+    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+        <Text accessibilityRole="header" style={styles.brand}>SmartMeal</Text>
+        <Text accessibilityRole="header" style={styles.title}>{action}</Text>
+        {input("email", "Email")}
+        {input("password", "Password")}
+        {registering && input("confirmation", "Confirm password")}
+        {error && <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.error}>{error}</Text>}
+        <PrimaryButton label={action} loading={busy} onPress={handleSubmit}
+          accessibilityLabel={busy ? (registering ? "Registering" : "Logging in") : action} />
+        <SecondaryButton label={registering ? "Already have an account? Log in" : "Don't have an account? Register"}
+          disabled={busy} onPress={onSwitch} />
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
-};
+}
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.lg },
-  title: { fontSize: 34, lineHeight: 40, fontWeight: '800', fontFamily: fontFamilies.extraBold, marginBottom: spacing.xs, color: colors.textPrimary },
-  subtitle: { fontSize: sizes.sectionTitle, fontWeight: '700', fontFamily: fontFamilies.bold, marginBottom: spacing.lg, color: colors.textSecondary },
-  input: { width: '100%', borderWidth: 1, borderColor: colors.border, borderRadius: radii.input, minHeight: 52, paddingHorizontal: spacing.md, paddingVertical: 12, marginBottom: spacing.sm, fontFamily: fontFamilies.bold, fontSize: sizes.body, color: colors.textPrimary, backgroundColor: colors.surface },
-  button: { width: '100%', backgroundColor: colors.textPrimary, borderRadius: radii.input, minHeight: 52, paddingVertical: 14, alignItems: 'center', justifyContent: 'center', marginTop: spacing.sm },
-  buttonText: { color: colors.inverseText, fontFamily: fontFamilies.bold, fontSize: sizes.body, fontWeight: '700' },
-  link: { color: colors.accent, fontFamily: fontFamilies.bold, fontSize: sizes.secondary, fontWeight: '700', marginTop: spacing.md, minHeight: 48, textAlignVertical: 'center' },
+  screen: { flex: 1, backgroundColor: colors.background },
+  content: { flexGrow: 1, justifyContent: "center", padding: spacing.lg, gap: spacing.md },
+  brand: { ...typography.pageTitle, textAlign: "center" },
+  title: { ...typography.sectionTitle, textAlign: "center" },
+  group: { gap: spacing.xs },
+  input: { ...typography.body, backgroundColor: colors.surface, borderRadius: radii.input,
+    minHeight: sizes.inputHeight, paddingHorizontal: spacing.md, borderColor: colors.border, borderWidth: 1 },
+  error: { ...typography.secondary, color: colors.error },
 });

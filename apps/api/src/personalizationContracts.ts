@@ -7,8 +7,6 @@
 export type GoalCategory = "nutrition" | "behavioral" | "practical";
 export type GoalAssignmentType = "primary" | "secondary";
 export type GoalLifecycleStatus = "active" | "paused" | "completed" | "archived";
-export type MeasurementType = "age" | "height" | "weight";
-export type PreferenceType = "dietary_choice" | "food_like" | "food_dislike";
 export type RecommendationFeedbackCode =
   | "like"
   | "not_interested"
@@ -24,21 +22,6 @@ export class ContractValidationError extends Error {
     super("Request validation failed");
     this.name = "ContractValidationError";
   }
-}
-
-export interface BodyMeasurementRequest {
-  measurement_type: MeasurementType;
-  value: number;
-  unit: "years" | "cm" | "in" | "kg" | "lb";
-  observed_at: string;
-  corrects_measurement_id?: number;
-}
-
-export interface BodyMeasurementResponse extends BodyMeasurementRequest {
-  id: number;
-  source_code: string;
-  provenance: Record<string, unknown>;
-  created_at: string;
 }
 
 export interface GoalAssignmentRequest {
@@ -93,19 +76,6 @@ export interface NutritionTargetSnapshotResponse {
 export interface TargetHistoryQuery {
   from?: string;
   to?: string;
-}
-
-export interface FoodPreferenceRequest {
-  preference_type: PreferenceType;
-  preference_code?: string;
-  food_id?: number;
-  display_value?: string;
-}
-
-export interface FoodPreferenceResponse extends FoodPreferenceRequest {
-  id: number;
-  created_at: string;
-  updated_at: string;
 }
 
 export interface LifestylePreferenceRequest {
@@ -183,20 +153,11 @@ export interface OnboardingProgressResponse extends OnboardingProgressRequest {
 }
 
 /** Database records are kept distinct from client-facing response objects. */
-export interface BodyMeasurementDbRecord extends Omit<BodyMeasurementResponse, "corrects_measurement_id"> {
-  user_id: number;
-  corrects_measurement_id: number | null;
-}
-
 export interface UserGoalDbRecord extends GoalAssignmentResponse {
   user_id: number;
 }
 
 export interface NutritionTargetSnapshotDbRecord extends NutritionTargetSnapshotResponse {
-  user_id: number;
-}
-
-export interface FoodPreferenceDbRecord extends FoodPreferenceResponse {
   user_id: number;
 }
 
@@ -253,36 +214,6 @@ const positiveInteger = (value: unknown, field: string): number => {
   return value;
 };
 
-const timestampValue = (value: unknown, field: string): string => {
-  const match = typeof value === "string"
-    ? /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|([+-])(\d{2}):(\d{2}))$/.exec(value)
-    : null;
-  if (!match) {
-    throw new ContractValidationError([`${field} must be an RFC 3339 timestamp with a timezone`]);
-  }
-  const [, yearText, monthText, dayText, hourText, minuteText, secondText, , , offsetHourText, offsetMinuteText] = match;
-  const year = Number(yearText);
-  const month = Number(monthText);
-  const day = Number(dayText);
-  const hour = Number(hourText);
-  const minute = Number(minuteText);
-  const second = Number(secondText);
-  const offsetHour = offsetHourText === undefined ? 0 : Number(offsetHourText);
-  const offsetMinute = offsetMinuteText === undefined ? 0 : Number(offsetMinuteText);
-  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  if (
-    month < 1 || month > 12 || day < 1 || day > daysInMonth[month - 1]!
-    || hour > 23 || minute > 59 || second > 59
-    || offsetHour > 23 || offsetMinute > 59
-  ) {
-    throw new ContractValidationError([`${field} contains an invalid RFC 3339 date, time, or offset component`]);
-  }
-  const date = new Date(value as string);
-  if (!Number.isFinite(date.getTime())) throw new ContractValidationError([`${field} must be a valid timestamp`]);
-  return date.toISOString();
-};
-
 const dateValue = (value: unknown, field: string): string => {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw new ContractValidationError([`${field} must use YYYY-MM-DD`]);
@@ -299,39 +230,6 @@ const uuidValue = (value: unknown, field: string): string => {
     throw new ContractValidationError([`${field} must be a UUID`]);
   }
   return value.toLowerCase();
-};
-
-export const parseBodyMeasurementRequest = (input: unknown): BodyMeasurementRequest => {
-  const body = objectValue(input, ["measurement_type", "value", "unit", "observed_at", "corrects_measurement_id"], ["measurement_type", "value", "unit", "observed_at"]);
-  const measurementType = body.measurement_type;
-  const typeUnits: Record<MeasurementType, readonly string[]> = {
-    age: ["years"], height: ["cm", "in"], weight: ["kg", "lb"],
-  };
-  if (typeof measurementType !== "string" || !Object.prototype.hasOwnProperty.call(typeUnits, measurementType)) {
-    throw new ContractValidationError(["measurement_type is unsupported"]);
-  }
-  if (typeof body.value !== "number" || !Number.isFinite(body.value) || body.value <= 0) {
-    throw new ContractValidationError(["value must be a finite positive number"]);
-  }
-  if (typeof body.unit !== "string" || !typeUnits[measurementType as MeasurementType].includes(body.unit)) {
-    throw new ContractValidationError(["unit is not valid for measurement_type"]);
-  }
-  const result: BodyMeasurementRequest = {
-    measurement_type: measurementType as MeasurementType,
-    value: body.value,
-    unit: body.unit as BodyMeasurementRequest["unit"],
-    observed_at: timestampValue(body.observed_at, "observed_at"),
-  };
-  if (body.corrects_measurement_id !== undefined) {
-    result.corrects_measurement_id = positiveInteger(body.corrects_measurement_id, "corrects_measurement_id");
-  }
-  return result;
-};
-
-/** Base observation creation must not accept a correction relationship. */
-export const parseBodyMeasurementCreateRequest = (input: unknown): BodyMeasurementRequest => {
-  const body = objectValue(input, ["measurement_type", "value", "unit", "observed_at"], ["measurement_type", "value", "unit", "observed_at"]);
-  return parseBodyMeasurementRequest(body);
 };
 
 const APPROVED_NUTRITION_GOALS = new Set(["weight_loss", "maintenance", "muscle_gain"]);
@@ -379,29 +277,6 @@ export const parseTargetHistoryQuery = (input: unknown): TargetHistoryQuery => {
     throw new ContractValidationError(["from must be on or before to"]);
   }
   return result;
-};
-
-export const parseFoodPreferenceRequest = (input: unknown): FoodPreferenceRequest => {
-  const body = objectValue(input, ["preference_type", "preference_code", "food_id", "display_value"], ["preference_type"]);
-  if (!["dietary_choice", "food_like", "food_dislike"].includes(String(body.preference_type))) {
-    throw new ContractValidationError(["preference_type is unsupported"]);
-  }
-  const preferenceType = body.preference_type as PreferenceType;
-  const code = body.preference_code === undefined ? undefined : codeValue(body.preference_code, "preference_code");
-  const foodId = body.food_id === undefined ? undefined : positiveInteger(body.food_id, "food_id");
-  const displayValue = body.display_value === undefined ? undefined : nonEmptyString(body.display_value, "display_value");
-  if (preferenceType === "dietary_choice" && (!code || foodId !== undefined || displayValue !== undefined)) {
-    throw new ContractValidationError(["dietary_choice requires preference_code only"]);
-  }
-  if (preferenceType !== "dietary_choice" && (code !== undefined || (foodId === undefined && displayValue === undefined) || (foodId !== undefined && displayValue !== undefined))) {
-    throw new ContractValidationError(["food likes/dislikes require exactly one of food_id or display_value"]);
-  }
-  return {
-    preference_type: preferenceType,
-    ...(code !== undefined ? { preference_code: code } : {}),
-    ...(foodId !== undefined ? { food_id: foodId } : {}),
-    ...(displayValue !== undefined ? { display_value: displayValue } : {}),
-  };
 };
 
 export const parseLifestylePreferenceRequest = (input: unknown): LifestylePreferenceRequest => {

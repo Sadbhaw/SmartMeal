@@ -1,12 +1,9 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Pool } from "pg";
 import { authMiddleware, type AuthenticatedRequest } from "./middleware.js";
 import {
   ContractValidationError,
-  parseBodyMeasurementCreateRequest,
-  parseBodyMeasurementRequest,
   parseConsentEventRequest,
-  parseFoodPreferenceRequest,
   parseGoalAssignmentRequest,
   parseGoalLifecycleRequest,
   parseIdempotencyKey,
@@ -40,40 +37,6 @@ const sendError = (reply: FastifyReply, error: unknown) => {
 export function registerPersonalizationRoutes(app: FastifyInstance, pool: Pool): void {
   const service = new PersonalizationService(pool);
   const protectedRoute = { preHandler: [authMiddleware] };
-
-  app.get("/api/profile/measurements", protectedRoute, async (request, reply) => {
-    const user = (request as AuthenticatedRequest).user;
-    if (!user) return reply.code(401).send({ status: "unauthorized", message: "Unauthorized" });
-    try {
-      const query = request.query as Record<string, unknown>;
-      const allowed = new Set(["measurement_type", "from", "to"]);
-      if (Object.keys(query).some((key) => !allowed.has(key))) throw new ContractValidationError(["Query contains unsupported fields"]);
-      const { from, to } = parseTargetHistoryQuery({ ...(query.from !== undefined ? { from: query.from } : {}), ...(query.to !== undefined ? { to: query.to } : {}) });
-      if (query.measurement_type !== undefined && !["age", "height", "weight"].includes(String(query.measurement_type))) {
-        throw new ContractValidationError(["measurement_type is unsupported"]);
-      }
-      return reply.send({ status: "success", data: await service.listMeasurements(user.userId, { measurement_type: query.measurement_type as string | undefined, from, to }) });
-    } catch (error) { return sendError(reply, error); }
-  });
-
-  app.post("/api/profile/measurements", protectedRoute, async (request, reply) => {
-    const user = (request as AuthenticatedRequest).user;
-    if (!user) return reply.code(401).send({ status: "unauthorized", message: "Unauthorized" });
-    try { return reply.code(201).send({ status: "success", data: await service.createMeasurement(user.userId, parseBodyMeasurementCreateRequest(request.body)) }); }
-    catch (error) { return sendError(reply, error); }
-  });
-
-  app.post<{ Params: { id: string } }>("/api/profile/measurements/:id/corrections", protectedRoute, async (request, reply) => {
-    const user = (request as AuthenticatedRequest).user;
-    if (!user) return reply.code(401).send({ status: "unauthorized", message: "Unauthorized" });
-    const id = positiveId(request.params.id);
-    if (!id) return reply.code(400).send({ status: "error", code: "invalid_id", message: "Measurement ID is invalid" });
-    try {
-      const body = parseBodyMeasurementRequest(request.body);
-      if (body.corrects_measurement_id !== undefined && body.corrects_measurement_id !== id) throw new ContractValidationError(["Correction ID must match the route resource"]);
-      return reply.code(201).send({ status: "success", data: await service.createMeasurement(user.userId, body, id) });
-    } catch (error) { return sendError(reply, error); }
-  });
 
   app.get("/api/profile/goals", protectedRoute, async (request, reply) => {
     const user = (request as AuthenticatedRequest).user;
@@ -123,29 +86,6 @@ export function registerPersonalizationRoutes(app: FastifyInstance, pool: Pool):
       const query = parseTargetHistoryQuery(request.query);
       return reply.send({ status: "success", data: await service.targetHistory(user.userId, query.from, query.to) });
     } catch (error) { return sendError(reply, error); }
-  });
-
-  app.get("/api/profile/preferences", protectedRoute, async (request, reply) => {
-    const user = (request as AuthenticatedRequest).user;
-    if (!user) return reply.code(401).send({ status: "unauthorized", message: "Unauthorized" });
-    try { return reply.send({ status: "success", data: await service.listPreferences(user.userId) }); }
-    catch (error) { return sendError(reply, error); }
-  });
-
-  app.post("/api/profile/preferences", protectedRoute, async (request, reply) => {
-    const user = (request as AuthenticatedRequest).user;
-    if (!user) return reply.code(401).send({ status: "unauthorized", message: "Unauthorized" });
-    try { return reply.code(201).send({ status: "success", data: await service.addPreference(user.userId, parseFoodPreferenceRequest(request.body)) }); }
-    catch (error) { return sendError(reply, error); }
-  });
-
-  app.delete<{ Params: { id: string } }>("/api/profile/preferences/:id", protectedRoute, async (request, reply) => {
-    const user = (request as AuthenticatedRequest).user;
-    if (!user) return reply.code(401).send({ status: "unauthorized", message: "Unauthorized" });
-    const id = positiveId(request.params.id);
-    if (!id) return reply.code(400).send({ status: "error", code: "invalid_id", message: "Preference ID is invalid" });
-    try { await service.removePreference(user.userId, id); return reply.send({ status: "success" }); }
-    catch (error) { return sendError(reply, error); }
   });
 
   app.get("/api/profile/lifestyle", protectedRoute, async (request, reply) => {

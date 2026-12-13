@@ -18,3 +18,5 @@ export const formatRecommendationBudgetRationale = (
   const remainingAmount = formatNutritionNumber(remainingCalories, { maximumFractionDigits: 0 });
   return `Adds ${foodAmount} kcal to your daily plan. You have ${remainingAmount} kcal remaining.`;
 };
+
+export const plannedCountLabel = (count: number) => count === 1 ? "food planned" : "foods planned";

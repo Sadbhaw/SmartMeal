@@ -2,10 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   ContractValidationError,
-  parseBodyMeasurementRequest,
   parseConsentEventRequest,
   feedbackIdempotencyReplayMatches,
-  parseFoodPreferenceRequest,
   parseGoalAssignmentRequest,
   parseIdempotencyKey,
   parseLifestylePreferenceRequest,
@@ -15,27 +13,6 @@ import {
 } from "./personalizationContracts.js";
 
 const rejects = (run: () => unknown) => assert.throws(run, ContractValidationError);
-
-test("measurement contract accepts dated observations and rejects client ownership/targets", () => {
-  assert.equal(parseBodyMeasurementRequest({ measurement_type: "weight", value: 70, unit: "kg", observed_at: "2026-11-06T12:00:00Z" }).value, 70);
-  rejects(() => parseBodyMeasurementRequest({ measurement_type: "weight", value: 70, unit: "kg", observed_at: "2026-11-06T12:00:00Z", user_id: 4 }));
-  rejects(() => parseBodyMeasurementRequest({ measurement_type: "weight", value: 70, unit: "kg", observed_at: "2026-11-06T12:00:00Z", target_calories: 1800 }));
-  rejects(() => parseBodyMeasurementRequest({ measurement_type: "weight", value: 70, unit: "cm", observed_at: "2026-11-06T12:00:00Z" }));
-});
-
-test("RFC 3339 timestamps reject impossible calendar and offset components and normalize valid offsets", () => {
-  const parseObservedAt = (observed_at: string) => parseBodyMeasurementRequest({
-    measurement_type: "weight", value: 70, unit: "kg", observed_at,
-  }).observed_at;
-  rejects(() => parseObservedAt("2024-02-30T12:00:00Z"));
-  rejects(() => parseObservedAt("2023-02-29T12:00:00Z"));
-  assert.equal(parseObservedAt("2024-02-29T12:00:00Z"), "2024-02-29T12:00:00.000Z");
-  assert.equal(parseObservedAt("2024-02-29T12:00:00.125Z"), "2024-02-29T12:00:00.125Z");
-  assert.equal(parseObservedAt("2024-02-29T12:00:00+05:30"), "2024-02-29T06:30:00.000Z");
-  assert.equal(parseObservedAt("2024-02-29T12:00:00-04:00"), "2024-02-29T16:00:00.000Z");
-  rejects(() => parseObservedAt("2024-02-29T12:00:00+24:00"));
-  rejects(() => parseObservedAt("2024-02-29T12:00:00+05:60"));
-});
 
 test("goal contract enforces supported primary goal domain", () => {
   assert.equal(parseGoalAssignmentRequest({ goal_code: "maintenance", goal_category: "nutrition", assignment_type: "primary" }).goal_code, "maintenance");
@@ -48,13 +25,6 @@ test("target history accepts calendar dates only", () => {
   assert.deepEqual(parseTargetHistoryQuery({ from: "2026-11-01", to: "2026-11-06" }), { from: "2026-11-01", to: "2026-11-06" });
   rejects(() => parseTargetHistoryQuery({ from: "2026-02-30" }));
   rejects(() => parseTargetHistoryQuery({ user_id: 4 }));
-});
-
-test("food preference contract separates dietary choices from food likes/dislikes", () => {
-  assert.equal(parseFoodPreferenceRequest({ preference_type: "dietary_choice", preference_code: "vegetarian" }).preference_code, "vegetarian");
-  assert.equal(parseFoodPreferenceRequest({ preference_type: "food_like", food_id: 18 }).food_id, 18);
-  rejects(() => parseFoodPreferenceRequest({ preference_type: "dietary_choice", food_id: 18 }));
-  rejects(() => parseFoodPreferenceRequest({ preference_type: "allergy", preference_code: "peanuts" }));
 });
 
 test("lifestyle contract requires a versioned object value", () => {

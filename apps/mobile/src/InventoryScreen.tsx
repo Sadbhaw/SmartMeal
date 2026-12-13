@@ -264,6 +264,14 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ onBack, embedd
     }
   };
 
+  const showItemActions = (item: InventoryItem) => {
+    Alert.alert(item.name, undefined, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: () => setDeleteTarget(item) },
+      { text: "Edit", onPress: () => openEdit(item) },
+    ], { cancelable: true });
+  };
+
   const renderItem = ({ item }: { item: InventoryItem }) => {
     const status = getStatus(item);
     const meta = STATUS_META[status];
@@ -282,37 +290,22 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ onBack, embedd
             item.notes,
           )}
         >
-          <View style={styles.cardHeader}>
-            <Text style={styles.itemName}>{item.name}</Text>
+          <Text style={styles.itemName}>{item.name}</Text>
+          <View style={styles.stockRow}>
+            <Text style={styles.itemQuantityValue}>{item.quantity} {item.unit}</Text>
             <View style={[styles.badge, { backgroundColor: meta.background }]}>
               <Text style={[styles.badgeText, { color: meta.color }]}>{meta.label}</Text>
             </View>
           </View>
-          <Text style={styles.itemMeta}>
-            <Text style={styles.itemQuantityValue}>{item.quantity}</Text>
-            <Text style={styles.itemQuantityUnit}> {item.unit}</Text>
-            {item.expiry_date ? ` · Expires ${formatDate(item.expiry_date)}` : ''}
-          </Text>
+          {!!item.expiry_date && <Text style={styles.itemMeta}>Expires {formatDate(item.expiry_date)}</Text>}
           {item.notes ? <Text style={styles.itemNotes}>{item.notes}</Text> : null}
         </View>
-        <View style={styles.cardActions}>
-          <Pressable
-            style={styles.editBtn}
-            onPress={() => openEdit(item)}
-            accessibilityRole="button"
-            accessibilityLabel={`Edit ${item.name}`}
-          >
-            <Text style={styles.editBtnText}>Edit</Text>
-          </Pressable>
-          <Pressable
-            style={styles.deleteBtn}
-            onPress={() => setDeleteTarget(item)}
-            accessibilityRole="button"
-            accessibilityLabel={`Delete ${item.name}`}
-          >
-            <Text style={styles.deleteBtnText}>Delete</Text>
-          </Pressable>
-        </View>
+        <Pressable style={styles.moreAction} accessibilityRole="button"
+          accessibilityLabel={`More actions for ${item.name}`} accessibilityHint="Edit or delete this inventory item"
+          disabled={saving || busy} accessibilityState={{ disabled: saving || busy }}
+          onPress={() => showItemActions(item)}>
+          <Text style={styles.moreText}>•••</Text>
+        </Pressable>
       </View>
     );
   };
@@ -592,19 +585,15 @@ const styles = StyleSheet.create({
   retryButton: { minHeight: 48, paddingHorizontal: spacing.md },
   card: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radii.card, padding: spacing.sm, marginBottom: spacing.xs },
   cardDetails: { flex: 1, minWidth: 0, gap: spacing.xxs },
-  cardActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.xs },
-  itemName: { fontFamily: fontFamilies.bold, fontSize: sizes.body, fontWeight: '700', color: colors.textPrimary, flex: 1, marginRight: spacing.sm },
+  moreAction: { minWidth: sizes.touchTarget, minHeight: sizes.touchTarget, alignItems: "center", justifyContent: "center", borderRadius: radii.pill, backgroundColor: colors.accentTint },
+  moreText: { ...typography.body, color: colors.accent },
+  stockRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.xs },
+  itemName: { flexShrink: 1, fontFamily: fontFamilies.bold, fontSize: sizes.body, fontWeight: '700', color: colors.textPrimary },
   badge: { borderRadius: radii.pill, paddingHorizontal: 10, paddingVertical: 5 },
   badgeText: { fontFamily: fontFamilies.bold, fontSize: sizes.caption, fontWeight: '700' },
   itemMeta: { ...typography.secondary, fontFamily: fontFamilies.extraBold },
   itemQuantityValue: { ...typography.secondary, fontFamily: fontFamilies.bold, fontWeight: '700', color: colors.textPrimary, fontVariant: ['tabular-nums'] },
-  itemQuantityUnit: { ...typography.caption },
   itemNotes: { fontFamily: fontFamilies.extraBold, fontSize: sizes.caption, color: colors.textSecondary, marginTop: spacing.xs, fontStyle: 'italic' },
-  editBtn: { alignSelf: 'center', paddingHorizontal: spacing.sm, minHeight: 48, justifyContent: 'center', borderRadius: radii.input, backgroundColor: colors.accentTint },
-  editBtnText: { color: colors.accent, fontWeight: '700', fontFamily: fontFamilies.bold, fontSize: sizes.caption },
-  deleteBtn: { alignSelf: 'center', paddingHorizontal: spacing.sm, minHeight: 48, justifyContent: 'center', borderRadius: radii.input, backgroundColor: colors.errorTint },
-  deleteBtnText: { color: colors.error, fontWeight: '700', fontFamily: fontFamilies.bold, fontSize: sizes.caption },
   empty: { alignItems: 'center', marginTop: 60 },
   emptyTitle: { fontFamily: fontFamilies.bold, fontSize: sizes.sectionTitle, fontWeight: '700', color: colors.textPrimary, marginBottom: spacing.xs },
   emptyText: { fontFamily: fontFamilies.extraBold, fontSize: sizes.secondary, color: colors.textSecondary },
@@ -617,7 +606,7 @@ const styles = StyleSheet.create({
   formScrollContent: { paddingBottom: spacing.sm },
   modalTitle: { fontFamily: fontFamilies.extraBold, fontSize: sizes.sectionTitle, fontWeight: '800', color: colors.textPrimary, marginBottom: spacing.md },
   label: { fontFamily: fontFamilies.bold, fontSize: sizes.caption, fontWeight: '700', color: colors.textPrimary, marginBottom: spacing.xs, marginTop: spacing.md },
-  input: { borderWidth: 1, borderColor: colors.border, borderRadius: radii.input, minHeight: 48, paddingHorizontal: spacing.md, paddingVertical: 10, fontFamily: fontFamilies.bold, fontSize: sizes.body, color: colors.textPrimary, backgroundColor: colors.surface },
+  input: { borderWidth: 1, borderColor: colors.border, borderRadius: radii.input, minHeight: sizes.inputHeight, paddingHorizontal: spacing.md, paddingVertical: 10, fontFamily: fontFamilies.bold, fontSize: sizes.body, color: colors.textPrimary, backgroundColor: colors.surface },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   foodLinkButton: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md, paddingVertical: 12, minHeight: 48, borderRadius: radii.input, backgroundColor: colors.accentTint },
   foodLinkButtonText: { color: colors.accent, fontWeight: '700', fontFamily: fontFamilies.bold },

@@ -123,3 +123,9 @@ export const saveProfileForm = async (
   onSaved(saved);
   return saved;
 };
+
+export function profileStatus(loading: boolean, error: string | null, profile: ProfileData | null) {
+  if (loading) return "loading";
+  if (error !== null) return "failed";
+  return profile ? "loaded" : "missing";
+}

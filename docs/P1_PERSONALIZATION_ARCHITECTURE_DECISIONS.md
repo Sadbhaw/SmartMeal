@@ -1,5 +1,7 @@
 # SmartMeal — Personalization Architecture Decisions (ADR)
 
+> Historical record. [Current R4 scope](R4_PROFILE_SCOPE.md) supersedes tracking workflows, routes and file references here.
+
 **Status:** proposed decision review; no product-owner approvals are implied. **Scope:** architecture and product decisions only. No implementation performed.
 
 Labels used throughout: **VERIFIED** = confirmed in inspected source; **RECOMMENDED** = proposed architecture; **UNVERIFIED** = not established by source inspection; **REQUIRES APPROVAL** = product/privacy/domain owner decision.

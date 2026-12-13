@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -9,7 +8,7 @@ import {
   View,
 } from "react-native";
 import {fontFamilies,  colors, radii, sizes, spacing, typography } from "./theme";
-import { AppIcon, NutritionMetric, PrimaryButton, ProgressBar, SectionHeader, StatePanel, Surface } from "./components";
+import { LoadingState, AppIcon, NutritionMetric, PrimaryButton, ProgressBar, SectionHeader, StatePanel, Surface } from "./components";
 import { getTodayDateString } from "./MealScreens";
 import { DailyNutritionSummary, mealClient } from "./mealClient";
 import { MealPlan, MealPlanCategory, mealPlanClient } from "./mealPlanClient";
@@ -19,7 +18,7 @@ import { formatNutritionNumber } from "./formatNutritionNumber";
 import { formatFoodQuantity } from "./servingQuantity";
 import { resolveDailyTargetPresentation } from "./dailyTargetPresentation";
 import { getCalorieBalancePresentation } from "./calorieBalancePresentation";
-import { formatRecommendationBudgetRationale, formatPlannedFoodNames } from "./homePresentation";
+import { plannedCountLabel, formatRecommendationBudgetRationale, formatPlannedFoodNames } from "./homePresentation";
 import { ApiRequestError } from "./authenticatedRequest";
 
 type Loadable<T> = { value: T | null; error: string | null; code?: string };
@@ -131,8 +130,7 @@ export const HomeScreen: React.FC<{
         <SectionHeader title="Today's nutrition" actionLabel="Details" onAction={onOpenMeals} />
         {isLoading && !summary.value ? (
           <Surface style={styles.loadingCard}>
-            <ActivityIndicator color={colors.accent} />
-            <Text style={typography.secondary}>Loading your daily summary…</Text>
+            <LoadingState label="Loading your daily summary…" />
           </Surface>
         ) : summary.error ? (
           <StatePanel
@@ -226,8 +224,7 @@ export const HomeScreen: React.FC<{
         <SectionHeader title="Today's plan" actionLabel="View plan" onAction={onOpenPlan} />
         {isLoading && !plan.value ? (
           <Surface style={styles.loadingCard}>
-            <ActivityIndicator color={colors.accent} />
-            <Text style={typography.secondary}>Loading today's plan…</Text>
+            <LoadingState label="Loading today's plan…" />
           </Surface>
         ) : plan.error ? (
           <StatePanel kind="error" title="Today's plan unavailable" message={plan.error} action={<PrimaryButton label="Try again" onPress={() => void loadDashboard(true)} />} />
@@ -236,7 +233,7 @@ export const HomeScreen: React.FC<{
             <View style={styles.planSummary}>
               <Text style={styles.planCount}>{plan.value.items.length}</Text>
               <View style={styles.planSummaryText}>
-                <Text style={styles.planSummaryTitle}>foods planned</Text>
+                <Text style={styles.planSummaryTitle}>{plannedCountLabel(plan.value.items.length)}</Text>
                 <Text style={styles.planSummarySubtext}>Planned nutrition · not yet logged</Text>
               </View>
               <AppIcon name="plan" color={colors.accent} size={26} />
@@ -273,8 +270,7 @@ export const HomeScreen: React.FC<{
         <SectionHeader title="For you" actionLabel="See all" onAction={onOpenRecommendations} />
         {isLoading && !recommendations.value ? (
           <Surface style={styles.loadingCard}>
-            <ActivityIndicator color={colors.accent} />
-            <Text style={typography.secondary}>Finding recommendations…</Text>
+            <LoadingState label="Finding recommendations…" />
           </Surface>
         ) : recommendations.error ? (
           <StatePanel
@@ -329,9 +325,9 @@ const styles = StyleSheet.create({
   remainingValue: { fontFamily: fontFamilies.bold, fontSize: 28, lineHeight: 36, fontWeight: "800", color: colors.accent, fontVariant: ["tabular-nums"], maxWidth: "100%" },
   metricUnit: { ...typography.caption },
   targetCaption: { ...typography.caption, textAlign: "center", marginTop: -spacing.xs },
-  profileTargetAction: { minHeight: 40, alignItems: "center", justifyContent: "center" },
+  profileTargetAction: { minHeight: sizes.touchTarget, alignItems: "center", justifyContent: "center" },
   profileTargetActionText: { ...typography.caption, color: colors.accent, fontWeight: "700" },
-  macroRow: { flexDirection: "row", gap: spacing.md, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.divider },
+  macroRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.divider },
   planCard: { overflow: "hidden" },
   planSummary: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, backgroundColor: colors.accentTint },
   planCount: { fontFamily: fontFamilies.bold, fontSize: 30, lineHeight: 36, fontWeight: "800", color: colors.accent, fontVariant: ["tabular-nums"] },

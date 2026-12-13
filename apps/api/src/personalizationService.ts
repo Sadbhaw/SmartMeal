@@ -1,19 +1,16 @@
 import type { Pool } from "pg";
 import type {
-  BodyMeasurementRequest,
   ConsentEventRequest,
-  FoodPreferenceRequest,
   GoalAssignmentRequest,
   GoalLifecycleRequest,
   LifestylePreferenceRequest,
   OnboardingProgressRequest,
   RecommendationFeedbackRequest,
 } from "./personalizationContracts.js";
-import { calculateNutritionTargets, type NutritionProfile } from "./nutrition.js";
+import type { NutritionProfile } from "./nutrition.js";
 import { ProfileService } from "./profileService.js";
 import { NutritionTargetService } from "./nutritionTargetService.js";
 import { withTransaction } from "./transactions.js";
-import { buildUtcMeasurementRange, isMeasurementCorrectionLeaf } from "./measurementDateRange.js";
 
 export class PersonalizationError extends Error {
   constructor(message: string, readonly statusCode: number, readonly code: string) {
@@ -23,20 +20,6 @@ export class PersonalizationError extends Error {
 }
 
 const APPROVED_CONSENT_PURPOSES = ["personalization", "ai_provider_sharing"] as const;
-const MEASUREMENT_SOURCE = "profile_api";
-
-const safeMeasurement = (row: Record<string, any>) => ({
-  id: Number(row.id),
-  measurement_type: row.measurement_type,
-  value: Number(row.value),
-  unit: row.unit,
-  observed_at: new Date(row.observed_at).toISOString(),
-  source_code: row.source_code,
-  provenance: row.provenance ?? {},
-  corrects_measurement_id: row.corrects_measurement_id === null ? null : Number(row.corrects_measurement_id),
-  created_at: new Date(row.created_at).toISOString(),
-});
-
 const safeGoal = (row: Record<string, any>) => ({
   id: Number(row.id),
   goal_code: row.goal_code,
@@ -46,16 +29,6 @@ const safeGoal = (row: Record<string, any>) => ({
   effective_start_at: new Date(row.effective_start_at).toISOString(),
   effective_end_at: row.effective_end_at ? new Date(row.effective_end_at).toISOString() : null,
   provenance: row.provenance ?? null,
-  created_at: new Date(row.created_at).toISOString(),
-  updated_at: new Date(row.updated_at).toISOString(),
-});
-
-const safePreference = (row: Record<string, any>) => ({
-  id: Number(row.id),
-  preference_type: row.preference_type,
-  ...(row.preference_code ? { preference_code: row.preference_code } : {}),
-  ...(row.food_id === null ? {} : { food_id: Number(row.food_id) }),
-  ...(row.display_value ? { display_value: row.display_value } : {}),
   created_at: new Date(row.created_at).toISOString(),
   updated_at: new Date(row.updated_at).toISOString(),
 });
@@ -86,65 +59,6 @@ export class PersonalizationService {
   constructor(private readonly pool: Pool) {
     this.profiles = new ProfileService(pool);
     this.targets = new NutritionTargetService(pool);
-  }
-
-  async listMeasurements(userId: number, filters: { measurement_type?: string; from?: string; to?: string } = {}) {
-    const range = buildUtcMeasurementRange(filters.from, filters.to);
-    const result = await this.pool.query(
-      `SELECT * FROM body_measurements
-       WHERE user_id = $1
-         AND ($2::varchar IS NULL OR measurement_type = $2)
-         AND ($3::timestamptz IS NULL OR observed_at >= $3::timestamptz)
-         AND ($4::timestamptz IS NULL OR observed_at < $4::timestamptz)
-       ORDER BY observed_at DESC, id DESC`,
-      [userId, filters.measurement_type ?? null, range.fromInclusive, range.toExclusive],
-    );
-    return result.rows.map(safeMeasurement);
-  }
-
-  async createMeasurement(userId: number, input: BodyMeasurementRequest, correctionId?: number) {
-    const observedAt = new Date(input.observed_at);
-    if (observedAt.getTime() > Date.now()) throw new PersonalizationError("Future measurements are not supported", 400, "future_measurement");
-    const normalizedValue = input.measurement_type === "height" && input.unit === "in" ? input.value * 2.54
-      : input.measurement_type === "weight" && input.unit === "lb" ? input.value / 2.2046226218
-        : input.value;
-    const max = input.measurement_type === "age" ? 150 : input.measurement_type === "height" ? 300 : 600;
-    if (normalizedValue <= 0 || normalizedValue >= max) {
-      throw new PersonalizationError("Measurement value is outside the supported range", 400, "measurement_out_of_range");
-    }
-    try {
-      return await withTransaction(this.pool, async (client) => {
-        if (correctionId !== undefined) {
-          const original = await client.query(
-            "SELECT id, measurement_type FROM body_measurements WHERE id = $1 AND user_id = $2 FOR UPDATE",
-            [correctionId, userId],
-          );
-          if (!original.rows[0]) throw new PersonalizationError("Measurement not found", 404, "not_found");
-          if (original.rows[0].measurement_type !== input.measurement_type) {
-            throw new PersonalizationError("Correction must keep the original measurement type", 400, "correction_type_mismatch");
-          }
-          const successor = await client.query(
-            "SELECT 1 FROM body_measurements WHERE user_id = $1 AND corrects_measurement_id = $2 LIMIT 1",
-            [userId, correctionId],
-          );
-          if (!isMeasurementCorrectionLeaf(successor.rows.length > 0)) {
-            throw new PersonalizationError("Measurement already has a correction", 409, "correction_conflict");
-          }
-        }
-        const result = await client.query(
-          `INSERT INTO body_measurements (
-             user_id, measurement_type, value, unit, observed_at, source_code, provenance, corrects_measurement_id
-           ) VALUES ($1,$2,$3,$4,$5,$6,'{}'::jsonb,$7) RETURNING *`,
-          [userId, input.measurement_type, input.value, input.unit, observedAt.toISOString(), MEASUREMENT_SOURCE, correctionId ?? null],
-        );
-        return safeMeasurement(result.rows[0]);
-      });
-    } catch (error) {
-      if (correctionId !== undefined && (error as { code?: string }).code === "23505") {
-        throw new PersonalizationError("Measurement already has a correction", 409, "correction_conflict");
-      }
-      throw error;
-    }
   }
 
   async listGoals(userId: number) {
@@ -246,43 +160,6 @@ export class PersonalizationService {
 
   async currentTarget(userId: number) { return this.targets.getCurrent(userId); }
   async targetHistory(userId: number, from?: string, to?: string) { return this.targets.getHistory(userId, from, to); }
-
-  async listPreferences(userId: number) {
-    const result = await this.pool.query("SELECT * FROM food_preferences WHERE user_id=$1 ORDER BY preference_type,id", [userId]);
-    return result.rows.map(safePreference);
-  }
-
-  async addPreference(userId: number, input: FoodPreferenceRequest) {
-    return withTransaction(this.pool, async (client) => {
-      const identity = input.preference_code !== undefined
-        ? ["preference_code", input.preference_code] as const
-        : input.food_id !== undefined ? ["food_id", input.food_id] as const : ["display_value", input.display_value] as const;
-      const existing = await client.query(
-        `SELECT * FROM food_preferences WHERE user_id=$1 AND preference_type=$2
-          AND ${identity[0] === "display_value" ? "lower(btrim(display_value))=lower(btrim($3))" : `${identity[0]}=$3`}
-         LIMIT 1 FOR UPDATE`,
-        [userId, input.preference_type, identity[1]],
-      );
-      if (existing.rows[0]) {
-        if (identity[0] === "display_value" && existing.rows[0].display_value !== input.display_value) {
-          const updated = await client.query("UPDATE food_preferences SET display_value=$2,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND user_id=$3 RETURNING *", [existing.rows[0].id, input.display_value, userId]);
-          return safePreference(updated.rows[0]);
-        }
-        return safePreference(existing.rows[0]);
-      }
-      const result = await client.query(
-        `INSERT INTO food_preferences(user_id,preference_type,preference_code,food_id,display_value)
-         VALUES($1,$2,$3,$4,$5) RETURNING *`,
-        [userId, input.preference_type, input.preference_code ?? null, input.food_id ?? null, input.display_value ?? null],
-      );
-      return safePreference(result.rows[0]);
-    });
-  }
-
-  async removePreference(userId: number, preferenceId: number) {
-    const result = await this.pool.query("DELETE FROM food_preferences WHERE id=$1 AND user_id=$2 RETURNING id", [preferenceId, userId]);
-    if (!result.rows[0]) throw new PersonalizationError("Preference not found", 404, "not_found");
-  }
 
   async getLifestyle(userId: number) {
     const [catalog, preferences] = await Promise.all([

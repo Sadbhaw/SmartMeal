@@ -40,41 +40,6 @@ export interface CurrentTargetResponse {
   availability: TargetAvailability;
 }
 
-export type MeasurementType = "age" | "height" | "weight";
-export type MeasurementUnit = "years" | "cm" | "in" | "kg" | "lb";
-export interface MeasurementCreateRequest {
-  measurement_type: MeasurementType;
-  value: number;
-  unit: MeasurementUnit;
-  observed_at: string;
-}
-export interface BodyMeasurement {
-  id: number;
-  measurement_type: MeasurementType;
-  value: number;
-  unit: MeasurementUnit;
-  observed_at: string;
-  source_code: string;
-  provenance: Record<string, unknown>;
-  corrects_measurement_id: number | null;
-  created_at: string;
-}
-export type FoodPreferenceType = "dietary_choice" | "food_like" | "food_dislike";
-export interface FoodPreference {
-  id: number;
-  preference_type: FoodPreferenceType;
-  preference_code?: string;
-  food_id?: number;
-  display_value?: string;
-  created_at: string;
-  updated_at: string;
-}
-export type CatalogFoodPreferenceType = "food_like" | "food_dislike";
-export interface CatalogFoodPreferenceRequest {
-  preference_type: CatalogFoodPreferenceType;
-  food_id: number;
-}
-
 export interface JsonRequester {
   request<T>(path: string, init?: RequestInit): Promise<T>;
 }
@@ -130,60 +95,6 @@ const parseTarget = (value: unknown): NutritionTargetSnapshot => {
   };
 };
 
-const parseMeasurement = (value: unknown): BodyMeasurement => {
-  const item = record(value, "measurement");
-  const units: Record<MeasurementType, MeasurementUnit[]> = { age: ["years"], height: ["cm", "in"], weight: ["kg", "lb"] };
-  if (!Number.isSafeInteger(item.id) || !["age", "height", "weight"].includes(String(item.measurement_type))
-      || typeof item.value !== "number" || !Number.isFinite(item.value) || item.value <= 0
-      || !units[item.measurement_type as MeasurementType]?.includes(item.unit as MeasurementUnit)
-      || (item.corrects_measurement_id !== null && !Number.isSafeInteger(item.corrects_measurement_id))
-      || typeof item.source_code !== "string" || !item.provenance || typeof item.provenance !== "object" || Array.isArray(item.provenance)) {
-    throw new Error("Invalid measurement response");
-  }
-  return {
-    id: item.id as number,
-    measurement_type: item.measurement_type as MeasurementType,
-    value: item.value,
-    unit: item.unit as MeasurementUnit,
-    observed_at: validIso(item.observed_at, "measurement"),
-    source_code: item.source_code,
-    provenance: item.provenance as Record<string, unknown>,
-    corrects_measurement_id: item.corrects_measurement_id as number | null,
-    created_at: validIso(item.created_at, "measurement"),
-  };
-};
-
-const parseFoodPreference = (value: unknown): FoodPreference => {
-  const item = record(value, "food preference");
-  if (!Number.isSafeInteger(item.id) || (item.id as number) <= 0
-      || !["dietary_choice", "food_like", "food_dislike"].includes(String(item.preference_type))) {
-    throw new Error("Invalid food preference response");
-  }
-  const result: FoodPreference = {
-    id: item.id as number,
-    preference_type: item.preference_type as FoodPreferenceType,
-    created_at: validIso(item.created_at, "food preference"),
-    updated_at: validIso(item.updated_at, "food preference"),
-  };
-  if (item.preference_type === "dietary_choice") {
-    if (typeof item.preference_code !== "string" || !/^[a-z][a-z0-9_]{0,79}$/.test(item.preference_code)
-        || item.food_id !== undefined || item.display_value !== undefined) throw new Error("Invalid dietary preference response");
-    result.preference_code = item.preference_code;
-  } else {
-    const hasFoodId = item.food_id !== undefined;
-    const hasDisplayValue = item.display_value !== undefined;
-    if (item.preference_code !== undefined || hasFoodId === hasDisplayValue) throw new Error("Invalid food preference response");
-    if (hasFoodId) {
-      if (!Number.isSafeInteger(item.food_id) || (item.food_id as number) <= 0) throw new Error("Invalid food preference response");
-      result.food_id = item.food_id as number;
-    } else {
-      if (typeof item.display_value !== "string" || !item.display_value.trim() || item.display_value.length > 255) throw new Error("Invalid food preference response");
-      result.display_value = item.display_value;
-    }
-  }
-  return result;
-};
-
 export function createPersonalizationClient(requester: JsonRequester) {
   const envelope = async <T>(path: string, init?: RequestInit): Promise<T> => {
     const response = await requester.request<Envelope<T>>(path, init);
@@ -231,50 +142,6 @@ export function createPersonalizationClient(requester: JsonRequester) {
       const data = await envelope<unknown>(`/api/profile/targets/history${query.size ? `?${query.toString()}` : ""}`);
       if (!Array.isArray(data)) throw new Error("Invalid target history response");
       return data.map(parseTarget);
-    },
-    async listMeasurements(filters: { measurement_type?: MeasurementType; from?: string; to?: string } = {}): Promise<BodyMeasurement[]> {
-      if (filters.from && !isUtcDate(filters.from)) throw new Error("from must be a valid UTC date (YYYY-MM-DD)");
-      if (filters.to && !isUtcDate(filters.to)) throw new Error("to must be a valid UTC date (YYYY-MM-DD)");
-      if (filters.from && filters.to && filters.from > filters.to) throw new Error("from must be on or before to");
-      const query = new URLSearchParams();
-      if (filters.measurement_type) query.set("measurement_type", filters.measurement_type);
-      if (filters.from) query.set("from", filters.from);
-      if (filters.to) query.set("to", filters.to);
-      const data = await envelope<unknown>(`/api/profile/measurements${query.size ? `?${query.toString()}` : ""}`);
-      if (!Array.isArray(data)) throw new Error("Invalid measurement list response");
-      return data.map(parseMeasurement);
-    },
-    async createMeasurement(input: MeasurementCreateRequest): Promise<BodyMeasurement> {
-      const data = await envelope<unknown>("/api/profile/measurements", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
-      });
-      return parseMeasurement(data);
-    },
-    async correctMeasurement(id: number, input: MeasurementCreateRequest): Promise<BodyMeasurement> {
-      if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Measurement ID must be a positive integer");
-      const data = await envelope<unknown>(`/api/profile/measurements/${id}/corrections`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
-      });
-      return parseMeasurement(data);
-    },
-    async getFoodPreferences(): Promise<FoodPreference[]> {
-      const data = await envelope<unknown>("/api/profile/preferences");
-      if (!Array.isArray(data)) throw new Error("Invalid food preference list response");
-      return data.map(parseFoodPreference);
-    },
-    async addCatalogFoodPreference(input: CatalogFoodPreferenceRequest): Promise<FoodPreference> {
-      if (!(input.preference_type === "food_like" || input.preference_type === "food_dislike")
-          || !Number.isSafeInteger(input.food_id) || input.food_id <= 0) throw new Error("Invalid catalog food preference");
-      const data = await envelope<unknown>("/api/profile/preferences", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ preference_type: input.preference_type, food_id: input.food_id }),
-      });
-      return parseFoodPreference(data);
-    },
-    async deleteFoodPreference(id: number): Promise<void> {
-      if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Food preference ID must be a positive integer");
-      const response = record(await requester.request<unknown>(`/api/profile/preferences/${id}`, { method: "DELETE" }), "food preference deletion");
-      if (response.status !== "success") throw new Error("Invalid food preference deletion response");
     },
   };
 }

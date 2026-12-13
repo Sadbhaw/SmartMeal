@@ -1,28 +1,76 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { GoalAssignment, NutritionTargetSnapshot, PrimaryGoalCode, personalizationClient, getPersonalizationErrorMessage } from "./personalizationClient";
-import { assignPrimaryGoalAndRefresh } from "./goalManagement";
-import { PrimaryButton, SecondaryButton, Surface } from "./components";
+import { historyStatus, targetMetrics, goalPanelState, assignPrimaryGoalAndRefresh } from "./goalManagement";
+import { NutritionMetric, SectionHeader, LoadingState, StatePanel, SecondaryButton, Surface } from "./components";
 import { colors, fontFamilies, radii, sizes, spacing, typography } from "./theme";
-import { formatNutritionNumber } from "./formatNutritionNumber";
 
 const goalOptions: { code: PrimaryGoalCode; label: string; description: string }[] = [
-  { code: "weight_loss", label: "Weight loss", description: "A server-calculated nutrition target that supports weight loss." },
-  { code: "maintenance", label: "Maintenance", description: "A server-calculated target intended to maintain your current weight." },
-  { code: "muscle_gain", label: "Muscle gain", description: "A server-calculated nutrition target that supports muscle gain." },
+  { code: "weight_loss", label: "Weight loss", description: "Reduce weight." },
+  { code: "maintenance", label: "Maintenance", description: "Keep your current weight." },
+  { code: "muscle_gain", label: "Muscle gain", description: "Support muscle gain." },
 ];
 
-export const GoalTargetsSection: React.FC<{ hasProfile: boolean; canSetup: boolean; onSetup: () => void; onProfileChanged: () => Promise<void> }> = ({ hasProfile, canSetup, onSetup, onProfileChanged }) => {
+function Disclosure({ label, children }: React.PropsWithChildren<{ label: string }>) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <View>
+      <TouchableOpacity accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded }}
+        onPress={() => setExpanded(open => !open)} style={styles.disclosure}>
+        <Text style={styles.disclosureLabel}>{label}</Text>
+        <Text style={styles.selectedText}>{expanded ? "▲" : "▼"}</Text>
+      </TouchableOpacity>
+      {expanded && children}
+    </View>
+  );
+}
+
+function CalculationDetails({ snapshot }: { snapshot: NutritionTargetSnapshot }) {
+  const exact = targetMetrics(snapshot);
+  return (
+    <Disclosure label="Calculation details">
+      <Text style={styles.copy}>Daily energy: {exact.calories}</Text>
+      <Text style={styles.copy}>Protein: {exact.protein}</Text>
+      <Text style={styles.copy}>Carbohydrates: {exact.carbohydrates}</Text>
+      <Text style={styles.copy}>Fat: {exact.fat}</Text>
+      <Text style={styles.copy}>Calculator: {snapshot.calculator_id}</Text>
+      <Text style={styles.copy}>Version: {snapshot.calculator_version ?? "Unavailable"}</Text>
+      <Text style={styles.copy}>Source: {snapshot.source_code}</Text>
+      <Text style={styles.copy}>Reason: {snapshot.reason_code}</Text>
+      <Text style={styles.copy}>Effective: {snapshot.effective_at}</Text>
+    </Disclosure>
+  );
+}
+
+function CurrentTarget({ snapshot }: { snapshot: NutritionTargetSnapshot }) {
+  const overview = targetMetrics(snapshot, true);
+  return (
+    <View style={styles.card}>
+      <Text style={styles.snapshotTitle}>{snapshot.legacy_unverified ? "Unverified legacy target" : "Verified target"} · Effective {new Date(snapshot.effective_at).toLocaleDateString()}</Text>
+      <Text style={styles.calories}>{overview.calories} daily</Text>
+      <View style={styles.macros}>
+        <NutritionMetric label="Protein" value={overview.protein} />
+        <NutritionMetric label="Carbs" value={overview.carbohydrates} />
+        <NutritionMetric label="Fat" value={overview.fat} />
+      </View>
+      <CalculationDetails snapshot={snapshot} />
+    </View>
+  );
+}
+
+export const GoalTargetsSection: React.FC<{ onProfileChanged: () => Promise<void> }> = ({ onProfileChanged }) => {
   const [goals, setGoals] = useState<GoalAssignment[]>([]);
   const [target, setTarget] = useState<{ availability: "available" | "unverified_legacy" | "setup_required"; target: NutritionTargetSnapshot | null } | null>(null);
   const [history, setHistory] = useState<NutritionTargetSnapshot[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const inFlight = React.useRef(false);
   const [saving, setSaving] = useState<PrimaryGoalCode | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   const reload = useCallback(async (): Promise<boolean> => {
     setError(null);
+    setSuccess(null);
     setIsLoading(true);
     try {
       const [nextGoals, current, nextHistory] = await Promise.all([
@@ -44,9 +92,11 @@ export const GoalTargetsSection: React.FC<{ hasProfile: boolean; canSetup: boole
 
   useEffect(() => { void reload(); }, [reload]);
 
+  const state = goalPanelState(isLoading, error !== null, !!saving);
   const activeGoal = goals.find((goal) => goal.status === "active" && goal.assignment_type === "primary");
   const selectGoal = async (goal: PrimaryGoalCode) => {
-    if (goal === activeGoal?.goal_code || saving) return;
+    if (goal === activeGoal?.goal_code || state !== "ready" || inFlight.current) return;
+    inFlight.current = true;
     setSaving(goal);
     setError(null);
     setSuccess(null);
@@ -54,42 +104,39 @@ export const GoalTargetsSection: React.FC<{ hasProfile: boolean; canSetup: boole
       await assignPrimaryGoalAndRefresh(goal, personalizationClient, async () => {
         const [profileResult, personalizationResult] = await Promise.allSettled([onProfileChanged(), reload()]);
         if (profileResult.status === "rejected") throw profileResult.reason;
-        if (personalizationResult.status === "rejected" || !personalizationResult.value) throw new Error("The goal was saved, but refreshed targets could not be loaded. Retry to see the current server state.");
+        if (personalizationResult.status === "rejected" || !personalizationResult.value) throw new Error("The goal was saved, but refreshed targets could not be loaded. Reload to see the latest targets.");
       });
-      setSuccess("Your primary goal and nutrition targets were refreshed from SmartMeal.");
+      setSuccess("Your primary goal was saved.");
     } catch (saveError) {
       setError(getPersonalizationErrorMessage(saveError));
     } finally {
+      inFlight.current = false;
       setSaving(null);
     }
   };
 
-  const showSnapshot = (snapshot: NutritionTargetSnapshot, legacy = snapshot.legacy_unverified) => (
-    <View key={snapshot.id} style={styles.snapshot}>
-      <Text style={styles.snapshotTitle}>{legacy ? "Unverified legacy target" : "Verified target"}</Text>
-      <Text style={styles.snapshotDate}>Effective {new Date(snapshot.effective_at).toLocaleString()}</Text>
-      <Text style={styles.targetLine}>{formatNutritionNumber(snapshot.target_calories, { maximumFractionDigits: 0 })} kcal · Protein {formatNutritionNumber(snapshot.target_protein_g)} g · Carbs {formatNutritionNumber(snapshot.target_carbohydrates_g)} g · Fat {formatNutritionNumber(snapshot.target_fat_g)} g</Text>
-      {!legacy ? <Text style={styles.provenance}>Calculator: {snapshot.calculator_id}{snapshot.calculator_version ? ` v${snapshot.calculator_version}` : ""} · {snapshot.source_code}</Text> : null}
-    </View>
+  if (state === "loading") return <LoadingState label="Loading goals and nutrition targets…" />;
+  if (state === "failed") return (
+    <StatePanel kind="error" title="Check your goal and targets" message={error ?? "Try again."}
+      action={<SecondaryButton label="Reload goals and targets" onPress={reload} />} />
   );
 
   return (
     <View style={styles.wrap}>
-      <Text style={styles.sectionTitle}>Primary nutrition goal</Text>
+      <SectionHeader title="Primary nutrition goal" />
       <Surface style={styles.card}>
-        {isLoading && goals.length === 0 ? <ActivityIndicator color={colors.accent} /> : null}
-        {activeGoal ? <Text style={styles.activeGoal}>Current: {goalOptions.find((item) => item.code === activeGoal.goal_code)?.label ?? activeGoal.goal_code} · Active</Text> : <Text style={styles.copy}>No active primary goal is set.</Text>}
-        <Text style={styles.copy}>Choose one approved goal. SmartMeal updates target values on the server when your setup supports it.</Text>
-        <View accessibilityRole="radiogroup">
+        {!activeGoal && <Text style={styles.copy}>No active primary goal is set.</Text>}
+        <Text style={styles.copy}>Selecting a goal saves it immediately.</Text>
+        <View accessibilityRole="radiogroup" style={styles.options}>
         {goalOptions.map((option) => {
           const selected = activeGoal?.goal_code === option.code;
           return (
             <TouchableOpacity
               key={option.code}
               accessibilityRole="radio"
-              accessibilityState={{ checked: selected, disabled: Boolean(saving) }}
+              accessibilityState={{ checked: selected, busy: saving === option.code, disabled: state !== "ready" }}
               onPress={() => void selectGoal(option.code)}
-              disabled={Boolean(saving)}
+              disabled={state !== "ready"}
               style={[styles.goalOption, selected && styles.goalOptionSelected]}
             >
               <View style={styles.goalHeading}>
@@ -101,53 +148,59 @@ export const GoalTargetsSection: React.FC<{ hasProfile: boolean; canSetup: boole
           );
         })}
         </View>
-        {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
         {success ? <Text accessibilityRole="text" style={styles.success}>{success}</Text> : null}
-        {error ? <SecondaryButton label="Retry loading goals and targets" onPress={() => void reload()} /> : null}
       </Surface>
 
-      <Text style={styles.sectionTitle}>Current nutrition targets</Text>
+      <SectionHeader title="Current nutrition targets" />
       <Surface style={styles.card}>
-        {isLoading && !target ? <ActivityIndicator color={colors.accent} /> : null}
-        {!isLoading && target?.availability === "available" && target.target ? showSnapshot(target.target, false) : null}
-        {!isLoading && target?.availability === "unverified_legacy" && target.target ? (
+        {target?.availability === "available" && target.target ? <CurrentTarget key={target.target.id} snapshot={target.target} /> : null}
+        {target?.availability === "unverified_legacy" && target.target ? (
           <>
             <Text style={styles.warning}>These legacy values are unverified and must not be treated as a confirmed target.</Text>
-            {showSnapshot(target.target, true)}
+            <CurrentTarget key={target.target.id} snapshot={target.target} />
           </>
         ) : null}
-        {!isLoading && target?.availability === "setup_required" ? <Text style={styles.copy}>Nutrition targets need your profile setup details before SmartMeal can provide them.</Text> : null}
-        {canSetup && (!hasProfile || target?.availability === "setup_required" || target?.availability === "unverified_legacy") ? <PrimaryButton label={hasProfile ? "Review nutrition setup" : "Complete nutrition setup"} onPress={onSetup} /> : null}
-        {history.length > 0 ? (
-          <View style={styles.history}>
-            <Text style={styles.historyTitle}>Target history</Text>
-            {history.slice(0, 12).map((snapshot) => showSnapshot(snapshot))}
-          </View>
-        ) : !isLoading ? <Text style={styles.copy}>No target history is available yet.</Text> : null}
+        {target?.availability === "setup_required" ? <Text style={styles.copy}>Nutrition targets need your profile setup details before SmartMeal can provide them.</Text> : null}
+      </Surface>
+      <Surface>
+        <Disclosure label={`Target history (${history.length})`}>
+          {history.length === 0 && <Text style={styles.copy}>No target history is available yet.</Text>}
+          {history.map(snapshot => {
+            const values = targetMetrics(snapshot, true);
+            return (
+              <View key={snapshot.id} style={styles.snapshot}>
+                <Text style={snapshot.legacy_unverified ? styles.warning : styles.snapshotTitle}>
+                  {historyStatus(snapshot.id, target?.target?.id, snapshot.legacy_unverified)}
+                </Text>
+                <Text style={styles.targetLine}>{new Date(snapshot.effective_at).toLocaleDateString()} · {values.calories}</Text>
+                <Text style={styles.copy}>Protein {values.protein} · Carbs {values.carbohydrates} · Fat {values.fat}</Text>
+                <CalculationDetails snapshot={snapshot} />
+              </View>
+            );
+          })}
+        </Disclosure>
       </Surface>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
+  disclosure: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.xs, minHeight: sizes.touchTarget },
+  disclosureLabel: { ...typography.body, flexShrink: 1, fontFamily: fontFamilies.bold, color: colors.accent },
+  macros: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
   wrap: { gap: spacing.sm, marginBottom: spacing.md },
-  sectionTitle: { ...typography.sectionTitle, marginTop: spacing.xs },
   card: { gap: spacing.sm },
-  activeGoal: { ...typography.secondary, color: colors.accent, fontFamily: fontFamilies.bold, fontWeight: "700" },
+  options: { gap: spacing.xs },
   copy: { ...typography.secondary },
-  goalOption: { padding: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radii.input, gap: spacing.xxs, minHeight: sizes.touchTarget },
+  goalOption: { paddingVertical: spacing.xs, paddingHorizontal: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radii.input, minHeight: sizes.touchTarget },
   goalOptionSelected: { borderColor: colors.accent, backgroundColor: colors.accentTint },
-  goalHeading: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  goalHeading: { flexWrap: "wrap", flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   goalLabel: { ...typography.secondary, color: colors.textPrimary, fontFamily: fontFamilies.bold, fontWeight: "700" },
   selectedText: { ...typography.caption, color: colors.accent },
-  error: { ...typography.secondary, color: colors.error },
   success: { ...typography.secondary, color: colors.success },
   warning: { ...typography.secondary, color: colors.warning, fontWeight: "700" },
-  history: { borderTopWidth: 1, borderColor: colors.divider, paddingTop: spacing.sm, gap: spacing.sm },
-  historyTitle: { ...typography.cardTitle },
   snapshot: { paddingVertical: spacing.xs, borderBottomWidth: 1, borderColor: colors.divider, gap: spacing.xxs },
   snapshotTitle: { ...typography.secondary, color: colors.textPrimary, fontFamily: fontFamilies.bold, fontWeight: "700" },
-  snapshotDate: { ...typography.caption },
+  calories: { ...typography.nutritionValue, color: colors.accent },
   targetLine: { ...typography.secondary, color: colors.textPrimary },
-  provenance: { ...typography.caption },
 });

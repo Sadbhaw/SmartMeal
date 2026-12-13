@@ -182,3 +182,15 @@ test("Nutrition - Profile validation (invalid activity level)", (t) => {
   const validation = validateProfile(profile);
   assert.strictEqual(validation.valid, false, "Invalid activity level should fail validation");
 });
+
+test("Nutrition - decimal basic profile fields alone determine maintenance targets", () => {
+  const profile: NutritionProfile = {
+    age: 30, gender: "male", height_cm: 168.4, weight_kg: 70.5,
+    activity_level: "sedentary", goal: "maintenance",
+  };
+  assert.equal(validateProfile(profile).valid, true);
+  assert.deepStrictEqual(calculateNutritionTargets(profile), {
+    bmr: 1612.5, maintenance_calories: 1935, target_calories: 1935,
+    target_protein_g: 112.8, target_carbohydrates_g: 250.01, target_fat_g: 53.75,
+  });
+});

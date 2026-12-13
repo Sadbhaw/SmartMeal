@@ -45,29 +45,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const register = async (email: string, password: string) => {
-    setIsLoading(true);
-    try {
-      const tokens = await authClient.register(email, password);
-      await authClient.storeTokens(tokens);
-      const user = await authClient.getCurrentUser();
-      setUserEmail(user.email);
-      setIsAuthenticated(true);
-    } finally {
-      setIsLoading(false);
-    }
+    const tokens = await authClient.register(email, password);
+    await authClient.storeTokens(tokens);
+    const user = await authClient.getCurrentUser();
+    setUserEmail(user.email);
+    setIsAuthenticated(true);
   };
 
   const login = async (email: string, password: string) => {
-    setIsLoading(true);
-    try {
-      const tokens = await authClient.login(email, password);
-      await authClient.storeTokens(tokens);
-      const user = await authClient.getCurrentUser();
-      setUserEmail(user.email);
-      setIsAuthenticated(true);
-    } finally {
-      setIsLoading(false);
-    }
+    const tokens = await authClient.login(email, password);
+    await authClient.storeTokens(tokens);
+    const user = await authClient.getCurrentUser();
+    setUserEmail(user.email);
+    setIsAuthenticated(true);
   };
 
   const logout = async () => {

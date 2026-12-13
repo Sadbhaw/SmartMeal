@@ -1,5 +1,7 @@
 # SmartMeal Profile Page Completion Audit
 
+> Historical record. [Current R4 scope](R4_PROFILE_SCOPE.md) supersedes tracking workflows, routes and file references here.
+
 **Scope:** Static, read-only review of the Profile screen and its directly connected clients, shared components, app navigation/authentication, and existing P3 acceptance reports. No tests or runtime/device checks were run for this audit.
 
 ## Executive summary

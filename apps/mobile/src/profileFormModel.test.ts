@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { NutritionProfile, ProfileData } from "./profileClient";
-import { createProfileFormValues, dropdownAccessibilityProps, profileFieldAccessibilityProps, profileSubmitAccessibilityProps, ProfileFormValidationError, saveProfileForm, toNutritionProfile, validateProfileForm, type ProfileSaveClient } from "./profileFormModel";
+import { profileStatus, createProfileFormValues, dropdownAccessibilityProps, profileFieldAccessibilityProps, profileSubmitAccessibilityProps, ProfileFormValidationError, saveProfileForm, toNutritionProfile, validateProfileForm, type ProfileSaveClient } from "./profileFormModel";
 
 const existing: ProfileData = {
   age: 41,
@@ -178,4 +178,21 @@ describe("profile form model", () => {
     });
     assert.deepEqual(profileSubmitAccessibilityProps(false, true).accessibilityState, { disabled: false, busy: false });
   });
+});
+
+it("only a completed successful empty profile request permits setup", () => {
+  assert.equal(profileStatus(false, null, existing), "loaded");
+  assert.equal(profileStatus(true, null, null), "loading");
+  assert.equal(profileStatus(false, "Unavailable", null), "failed");
+  assert.equal(profileStatus(false, null, null), "missing");
+});
+
+it("discarding an edited draft leaves the saved profile and reopened form unchanged", () => {
+  const draft = createProfileFormValues(existing);
+  draft.height_cm = "0";
+  draft.weight_kg = "95";
+  assert.ok(validateProfileForm(draft).height_cm);
+  const reopened = createProfileFormValues(existing);
+  assert.equal(reopened.height_cm, "168.5");
+  assert.equal(reopened.weight_kg, "72.25");
 });

@@ -1,5 +1,7 @@
 # SmartMeal P1: Personalization Schema and API Contracts
 
+> Historical record. [Current R4 scope](R4_PROFILE_SCOPE.md) supersedes tracking workflows, routes and file references here.
+
 **Status:** P1 design/contract artifact with corrective hardening prepared. Routes described here are proposed contracts; no personalization routes are active. A subsequent read-only ledger check found migration 011 already recorded as applied locally; migration 012 is drafted as a forward correction and has not been applied.
 
 ## Scope and baseline

@@ -1,5 +1,7 @@
 # SmartMeal P3.3A Food Preferences — Implementation Report
 
+> Historical record. [Current R4 scope](R4_PROFILE_SCOPE.md) supersedes tracking workflows, routes and file references here.
+
 ## Acceptance status
 
 **P3.3A implementation: COMPLETE**\

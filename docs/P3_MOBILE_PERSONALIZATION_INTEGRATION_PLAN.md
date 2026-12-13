@@ -1,5 +1,7 @@
 # SmartMeal P3 Mobile Personalization Integration Plan
 
+> Historical record. [Current R4 scope](R4_PROFILE_SCOPE.md) supersedes tracking workflows, routes and file references here.
+
 **Status:** audit and plan only; P3 implementation has not started.\
 **P2 status:** P2 IMPLEMENTED — STABILIZATION PARTIALLY COMPLETE. PostgreSQL integration and migration verification remain blocked in the P2 acceptance report.
 

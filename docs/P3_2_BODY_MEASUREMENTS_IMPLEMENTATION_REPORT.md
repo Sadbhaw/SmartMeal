@@ -1,5 +1,7 @@
 # SmartMeal P3.2 Body Measurements — Implementation Report
 
+> Historical record. [Current R4 scope](R4_PROFILE_SCOPE.md) supersedes tracking workflows, routes and file references here.
+
 ## Status
 
 **Implementation and physical Android acceptance: PASSED.** The database-free API/mobile checks passed. Physical Android acceptance is user-confirmed; PostgreSQL behavior remains unverified and is not included in the device acceptance result.

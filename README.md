@@ -4,6 +4,8 @@ A personalized nutrition and meal planning application powered by AI. Users set 
 
 ## Overview
 
+See [current Profile scope and legacy storage](docs/R4_PROFILE_SCOPE.md) for the R4 personalization changes.
+
 **SmartMeal** helps users:
 - Create a personal profile with age, height, weight, and activity level
 - Set nutrition goals and receive calorie/macronutrient targets

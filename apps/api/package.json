@@ -9,7 +9,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "type-check": "tsc --noEmit",
-    "test:unit": "tsx --test src/auth.test.ts src/foodData.test.ts src/foodService.test.ts src/groceryUnits.test.ts src/health.test.ts src/mealPlanNutrition.test.ts src/measurementDateRange.test.ts src/personalizationContracts.test.ts src/personalizationSchema.test.ts src/profile.test.ts src/profileRoutes.test.ts src/recommendationEngine.test.ts src/shoppingComparison.test.ts src/shoppingInventoryMatcher.test.ts src/shoppingRequirements.test.ts src/testDatabase.test.ts",
+    "test:unit": "tsx --test src/auth.test.ts src/foodData.test.ts src/foodService.test.ts src/groceryUnits.test.ts src/health.test.ts src/mealPlanNutrition.test.ts src/personalizationContracts.test.ts src/personalizationRoutes.test.ts src/personalizationSchema.test.ts src/profile.test.ts src/profileRoutes.test.ts src/recommendationEngine.test.ts src/shoppingComparison.test.ts src/shoppingInventoryMatcher.test.ts src/shoppingRequirements.test.ts src/testDatabase.test.ts",
     "test:postgres": "tsx src/prepareTestDatabase.ts && tsx --test --test-concurrency=1 src/grocery.test.ts src/meal.test.ts src/mealPlanRoutes.test.ts src/mealPlanService.test.ts src/personalization.integration.test.ts src/personalizationPostgres.test.ts src/recommendation.test.ts src/shoppingList.test.ts src/smartShoppingList.test.ts",
     "test": "npm run test:unit && npm run test:postgres"
   },

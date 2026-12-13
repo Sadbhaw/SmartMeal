@@ -1,5 +1,7 @@
 # SmartMeal P3.3 Food Preferences — Read-Only Integration Audit
 
+> Historical record. [Current R4 scope](R4_PROFILE_SCOPE.md) supersedes tracking workflows, routes and file references here.
+
 ## Evidence labels and scope
 
 - **[Verified in source]** confirmed by current repository files or test definitions. No database query or test execution was performed.

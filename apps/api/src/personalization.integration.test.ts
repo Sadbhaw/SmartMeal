@@ -37,8 +37,6 @@ test("P2 personalization services and routes against isolated PostgreSQL migrati
     const userGoalActivationRace = await auth.registerUser(`p2ga_${suffix}@example.test`, "P2test-password-123!");
     const tokenA = createAccessToken(userA);
     const tokenB = createAccessToken(userB);
-    const tokenC = createAccessToken(userC);
-    const tokenD = createAccessToken(userD);
     const tokenRollback = createAccessToken(userRollback);
     profileRoutes(app, pool);
     foodRoutes(app, pool);
@@ -51,7 +49,7 @@ test("P2 personalization services and routes against isolated PostgreSQL migrati
       await app.inject({ method, url, headers: { ...(payload !== undefined ? { "content-type": "application/json" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers }, ...(payload !== undefined ? { payload: JSON.stringify(payload) } : {}) });
 
     await t.test("authentication, no-profile access, strict validation, and setup-required recommendations", async () => {
-      assert.equal((await request("GET", "/api/profile/measurements")).statusCode, 401);
+      assert.equal((await request("GET", "/api/profile/goals")).statusCode, 401);
       const current = await request("GET", "/api/profile/targets/current", tokenB);
       assert.equal(current.statusCode, 200);
       assert.equal(current.json().data.target, null);
@@ -59,40 +57,12 @@ test("P2 personalization services and routes against isolated PostgreSQL migrati
       const recs = await request("GET", `/api/recommendations?date=${dateDaysAgo(0)}`, tokenB);
       assert.equal(recs.statusCode, 409);
       assert.equal(recs.json().code, "nutrition_setup_required");
-      const injected = await request("POST", "/api/profile/measurements", tokenB, {
-        measurement_type: "weight", value: 70, unit: "kg", observed_at: new Date().toISOString(), user_id: userA,
+      const injected = await request("POST", "/api/profile/goals", tokenB, {
+        goal_code: "maintenance", goal_category: "nutrition", assignment_type: "primary", user_id: userA,
       });
       assert.equal(injected.statusCode, 400);
-      const badDate = await request("POST", "/api/profile/measurements", tokenB, {
-        measurement_type: "weight", value: 70, unit: "kg", observed_at: "2025-02-30T10:00:00Z",
-      });
+      const badDate = await request("GET", "/api/profile/targets/history?from=2025-02-30", tokenB);
       assert.equal(badDate.statusCode, 400);
-    });
-
-    await t.test("dated measurements, corrections, ownership, and immutable source observations", async () => {
-      const observedAt = new Date(Date.now() - 60_000).toISOString();
-      const created = await request("POST", "/api/profile/measurements", tokenA, {
-        measurement_type: "weight", value: 80, unit: "kg", observed_at: observedAt,
-      });
-      assert.equal(created.statusCode, 201);
-      const measurementId = created.json().data.id as number;
-      assert.equal("user_id" in created.json().data, false);
-      const foreignCorrection = await request("POST", `/api/profile/measurements/${measurementId}/corrections`, tokenB, {
-        measurement_type: "weight", value: 79, unit: "kg", observed_at: observedAt,
-      });
-      assert.equal(foreignCorrection.statusCode, 404);
-      const corrected = await request("POST", `/api/profile/measurements/${measurementId}/corrections`, tokenA, {
-        measurement_type: "weight", value: 79.5, unit: "kg", observed_at: observedAt,
-      });
-      assert.equal(corrected.statusCode, 201);
-      assert.equal(corrected.json().data.corrects_measurement_id, measurementId);
-      const duplicateCorrection = await request("POST", `/api/profile/measurements/${measurementId}/corrections`, tokenA, {
-        measurement_type: "weight", value: 79, unit: "kg", observed_at: observedAt,
-      });
-      assert.equal(duplicateCorrection.statusCode, 409);
-      const history = await request("GET", "/api/profile/measurements?measurement_type=weight", tokenA);
-      assert.equal(history.statusCode, 200);
-      assert.equal(history.json().data.length, 2);
     });
 
     const profile: NutritionProfile = {
@@ -275,15 +245,7 @@ test("P2 personalization services and routes against isolated PostgreSQL migrati
       assert.equal(legacyDay.targets?.calories, 1900);
     });
 
-    await t.test("food preferences, empty lifestyle catalog, consent events, and onboarding states", async () => {
-      const allergy = await request("POST", "/api/profile/preferences", tokenA, { preference_type: "allergy", preference_code: "peanuts" });
-      assert.equal(allergy.statusCode, 400);
-      const preference = await request("POST", "/api/profile/preferences", tokenA, { preference_type: "dietary_choice", preference_code: "vegetarian" });
-      assert.equal(preference.statusCode, 201);
-      const foreignDelete = await request("DELETE", `/api/profile/preferences/${preference.json().data.id}`, tokenB);
-      assert.equal(foreignDelete.statusCode, 404);
-      assert.equal((await request("DELETE", `/api/profile/preferences/${preference.json().data.id}`, tokenA)).statusCode, 200);
-
+    await t.test("empty lifestyle catalog, consent events, and onboarding states", async () => {
       const lifestyle = await request("GET", "/api/profile/lifestyle", tokenA);
       assert.equal(lifestyle.statusCode, 200);
       assert.equal(lifestyle.json().data.configurable, false);
@@ -318,7 +280,7 @@ test("P2 personalization services and routes against isolated PostgreSQL migrati
       assert.equal(unsupportedFlow.statusCode, 400);
       const progress = await request("PUT", "/api/profile/onboarding", tokenA, {
         flow_code: "nutrition_setup", flow_version: "nutrition_setup_v1", current_stage: "complete", status: "completed",
-        sections: [{ section_code: "food_preferences", answer_state: "explicit_none" }, { section_code: "optional", answer_state: "not_answered" }],
+        sections: [{ section_code: "choices", answer_state: "explicit_none" }, { section_code: "optional", answer_state: "not_answered" }],
       });
       assert.equal(progress.statusCode, 200, progress.body);
       assert.equal(progress.json().data.status, "completed");
