@@ -4,6 +4,8 @@ import {
   Text,
   View,
   TouchableOpacity,
+  KeyboardAvoidingView,
+  Platform,
   ScrollView,
   TextInput,
   Modal,
@@ -68,6 +70,26 @@ const MEAL_SECTIONS: Array<{ category: MealPlanCategory; label: string }> = [
   { category: "dinner", label: "Dinner" },
   { category: "snack", label: "Snacks" },
 ];
+
+const PlanQuantityForm: React.FC<React.PropsWithChildren> = ({ children }) => (
+  <KeyboardAvoidingView
+    style={styles.quantityAvoider}
+    behavior={Platform.OS === "ios" ? "padding" : "height"}
+  >
+    <View style={styles.modalOverlay}>
+      <View style={styles.modalCard}>
+        <ScrollView
+          style={styles.quantityScroll}
+          contentContainerStyle={styles.quantityContent}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+        >
+          {children}
+        </ScrollView>
+      </View>
+    </View>
+  </KeyboardAvoidingView>
+);
 
 const MealSection: React.FC<{
   label: string;
@@ -478,44 +500,42 @@ export const MealPlanScreen: React.FC<MealPlanScreenProps> = ({
         animationType="fade"
         onRequestClose={handleCancelAdd}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Add to {pendingMealTypeLabel}</Text>
-            {pendingFood && (
-              <Text style={styles.modalFoodName}>{pendingFood.name}</Text>
-            )}
-            {pendingFood ? <MealPlanQuantityInput servingUnit={pendingFood.serving_unit} servingSize={pendingFood.serving_size} mode={addQuantityMode} servingsValue={servingsInput} foodQuantityValue={foodQuantityInput} onModeChange={changeAddQuantityMode} onServingsChange={setServingsInput} onFoodQuantityChange={setFoodQuantityInput} /> : null}
-            <Text style={styles.modalLabel}>Meal</Text>
-            <View style={styles.modalMealChoices}>
-              {MEAL_SECTIONS.map((section) => (
-                <TouchableOpacity
-                  key={section.category}
-                  onPress={() => setPendingMealType(section.category)}
-                  style={[styles.modalMealChoice, pendingMealType === section.category && styles.modalMealChoiceSelected]}
-                >
-                  <Text style={[styles.modalMealChoiceText, pendingMealType === section.category && styles.modalMealChoiceTextSelected]}>
-                    {section.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-            {addError && <Text style={styles.modalError}>{addError}</Text>}
-            <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.modalCancelButton} onPress={handleCancelAdd}>
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </TouchableOpacity>
+        <PlanQuantityForm>
+          <Text style={styles.modalTitle}>Add to {pendingMealTypeLabel}</Text>
+          {pendingFood && (
+            <Text style={styles.modalFoodName}>{pendingFood.name}</Text>
+          )}
+          {pendingFood ? <MealPlanQuantityInput servingUnit={pendingFood.serving_unit} servingSize={pendingFood.serving_size} mode={addQuantityMode} servingsValue={servingsInput} foodQuantityValue={foodQuantityInput} onModeChange={changeAddQuantityMode} onServingsChange={setServingsInput} onFoodQuantityChange={setFoodQuantityInput} /> : null}
+          <Text style={styles.modalLabel}>Meal</Text>
+          <View style={styles.modalMealChoices}>
+            {MEAL_SECTIONS.map((section) => (
               <TouchableOpacity
-                style={[styles.modalConfirmButton, isAdding && styles.modalButtonDisabled]}
-                onPress={handleConfirmAdd}
-                disabled={isAdding}
+                key={section.category}
+                onPress={() => setPendingMealType(section.category)}
+                style={[styles.modalMealChoice, pendingMealType === section.category && styles.modalMealChoiceSelected]}
               >
-                <Text style={styles.modalConfirmText}>
-                  {isAdding ? "Adding…" : "Add"}
+                <Text style={[styles.modalMealChoiceText, pendingMealType === section.category && styles.modalMealChoiceTextSelected]}>
+                  {section.label}
                 </Text>
               </TouchableOpacity>
-            </View>
+            ))}
           </View>
-        </View>
+          {addError && <Text style={styles.modalError}>{addError}</Text>}
+          <View style={styles.modalActions}>
+            <TouchableOpacity style={styles.modalCancelButton} onPress={handleCancelAdd}>
+              <Text style={styles.modalCancelText}>Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.modalConfirmButton, isAdding && styles.modalButtonDisabled]}
+              onPress={handleConfirmAdd}
+              disabled={isAdding}
+            >
+              <Text style={styles.modalConfirmText}>
+                {isAdding ? "Adding…" : "Add"}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </PlanQuantityForm>
       </Modal>
 
       <Modal visible={actionItem !== null} transparent animationType="fade" onRequestClose={() => setActionItem(null)}>
@@ -535,58 +555,56 @@ export const MealPlanScreen: React.FC<MealPlanScreenProps> = ({
         animationType="fade"
         onRequestClose={handleCancelEdit}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Edit Meal</Text>
-            {editingItem && (
-              <Text style={styles.modalFoodName}>{editingItem.food_name}</Text>
-            )}
-            {editingItem ? <MealPlanQuantityInput servingUnit={editingItem.food_serving_unit} servingSize={editingItem.food_serving_size} mode={editQuantityMode} servingsValue={editServingsInput} foodQuantityValue={editFoodQuantityInput} onModeChange={changeEditQuantityMode} onServingsChange={setEditServingsInput} onFoodQuantityChange={setEditFoodQuantityInput} /> : null}
-            <Text style={styles.modalLabel}>Meal</Text>
-            <View style={styles.mealTypeRow}>
-              {MEAL_SECTIONS.map((section) => {
-                const selected = editMealType === section.category;
-                return (
-                  <TouchableOpacity
-                    key={section.category}
+        <PlanQuantityForm>
+          <Text style={styles.modalTitle}>Edit Meal</Text>
+          {editingItem && (
+            <Text style={styles.modalFoodName}>{editingItem.food_name}</Text>
+          )}
+          {editingItem ? <MealPlanQuantityInput servingUnit={editingItem.food_serving_unit} servingSize={editingItem.food_serving_size} mode={editQuantityMode} servingsValue={editServingsInput} foodQuantityValue={editFoodQuantityInput} onModeChange={changeEditQuantityMode} onServingsChange={setEditServingsInput} onFoodQuantityChange={setEditFoodQuantityInput} /> : null}
+          <Text style={styles.modalLabel}>Meal</Text>
+          <View style={styles.mealTypeRow}>
+            {MEAL_SECTIONS.map((section) => {
+              const selected = editMealType === section.category;
+              return (
+                <TouchableOpacity
+                  key={section.category}
+                  style={[
+                    styles.mealTypeChip,
+                    selected && styles.mealTypeChipSelected,
+                  ]}
+                  onPress={() => setEditMealType(section.category)}
+                >
+                  <Text
                     style={[
-                      styles.mealTypeChip,
-                      selected && styles.mealTypeChipSelected,
+                      styles.mealTypeChipText,
+                      selected && styles.mealTypeChipTextSelected,
                     ]}
-                    onPress={() => setEditMealType(section.category)}
                   >
-                    <Text
-                      style={[
-                        styles.mealTypeChipText,
-                        selected && styles.mealTypeChipTextSelected,
-                      ]}
-                    >
-                      {section.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-            {updateError && <Text style={styles.modalError}>{updateError}</Text>}
-            <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.modalCancelButton} onPress={handleCancelEdit}>
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[
-                  styles.modalConfirmButton,
-                  isUpdating && styles.modalButtonDisabled,
-                ]}
-                onPress={handleConfirmEdit}
-                disabled={isUpdating}
-              >
-                <Text style={styles.modalConfirmText}>
-                  {isUpdating ? "Saving…" : "Save"}
-                </Text>
-              </TouchableOpacity>
-            </View>
+                    {section.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
-        </View>
+          {updateError && <Text style={styles.modalError}>{updateError}</Text>}
+          <View style={styles.modalActions}>
+            <TouchableOpacity style={styles.modalCancelButton} onPress={handleCancelEdit}>
+              <Text style={styles.modalCancelText}>Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.modalConfirmButton,
+                isUpdating && styles.modalButtonDisabled,
+              ]}
+              onPress={handleConfirmEdit}
+              disabled={isUpdating}
+            >
+              <Text style={styles.modalConfirmText}>
+                {isUpdating ? "Saving…" : "Save"}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </PlanQuantityForm>
       </Modal>
 
       <Modal
@@ -738,6 +756,9 @@ const styles = StyleSheet.create({
   totalsLabel: { fontFamily: fontFamilies.bold, fontSize: sizes.caption, lineHeight: sizes.captionLine, color: colors.textSecondary },
   modalOverlay: { flex: 1, backgroundColor: "rgba(23,25,26,0.48)", justifyContent: "center", alignItems: "center", padding: spacing.lg },
   modalCard: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radii.card, padding: spacing.lg, width: "100%", maxWidth: 400, maxHeight: "92%", gap: spacing.sm },
+  quantityAvoider: { flex: 1 },
+  quantityScroll: { flexGrow: 0, flexShrink: 1 },
+  quantityContent: { gap: spacing.sm },
   modalTitle: { ...typography.sectionTitle, marginBottom: spacing.xxs },
   modalFoodName: { ...typography.body, color: colors.textSecondary, marginBottom: spacing.xs },
   modalLabel: { ...typography.secondary, color: colors.textPrimary, fontWeight: "700", marginBottom: spacing.xxs },

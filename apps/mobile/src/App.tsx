@@ -8,7 +8,8 @@ import { ProfileFormScreen, ProfileDisplayScreen } from "./ProfileScreens";
 import { FoodSearchScreen, FoodDetailScreen } from "./FoodScreens";
 import { MealTrackingScreen } from "./MealScreens";
 import { InventoryScreen } from "./InventoryScreen";
-import { InventoryItem } from "./groceryClient";
+import { getInventory } from "./groceryClient";
+import { createInventorySync, initialInventory } from "./inventorySync";
 import { ShoppingListScreen } from "./ShoppingListScreen";
 import { RecommendationScreen } from "./RecommendationScreens";
 import { HomeScreen } from "./HomeScreen";
@@ -40,7 +41,9 @@ const MainFlow: React.FC = () => {
   const [visitedTabs, setVisitedTabs] = useState<AppTabName[]>(["home"]);
   const [grocerySection, setGrocerySection] = useState<"inventory" | "shopping-list">("inventory");
   const [visitedGrocerySections, setVisitedGrocerySections] = useState<Array<"inventory" | "shopping-list">>(["inventory"]);
-  const [inventorySnapshot, setInventorySnapshot] = useState<InventoryItem[] | null>(null);
+  const [inventory, setInventory] = useState(initialInventory);
+  const [inventorySync] = useState(() => createInventorySync(getInventory, setInventory));
+  React.useLayoutEffect(inventorySync.startSession, [inventorySync]);
   const [selectedFood, setSelectedFood] = useState<Food | null>(null);
   const [pendingAddFood, setPendingAddFood] = useState<{
     date: string;
@@ -123,7 +126,6 @@ const MainFlow: React.FC = () => {
     try {
       await logout();
       setProfileData(null);
-      setInventorySnapshot(null);
     } catch (err) {
       console.error("Logout failed:", err);
     }
@@ -357,8 +359,8 @@ const MainFlow: React.FC = () => {
           {visitedGrocerySections.map((section) => (
             <View key={section} style={[styles.groceryScene, section !== grocerySection && styles.sceneHidden]}>
               {section === "inventory"
-                ? <InventoryScreen onBack={handleBackFromInventory} embedded syncedInventory={inventorySnapshot} />
-                : <ShoppingListScreen onBack={handleBackFromShoppingList} embedded onInventorySync={setInventorySnapshot} />}
+                ? <InventoryScreen onBack={handleBackFromInventory} embedded inventory={inventory} sync={inventorySync} />
+                : <ShoppingListScreen onBack={handleBackFromShoppingList} embedded inventory={inventory} sync={inventorySync} />}
             </View>
           ))}
         </View>

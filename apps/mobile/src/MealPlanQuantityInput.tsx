@@ -4,6 +4,7 @@ import { formatFoodQuantity, QuantityMode, supportsFoodUnitQuantity } from "./se
 import { colors, fontFamilies, radii, sizes, spacing, typography } from "./theme";
 
 interface MealPlanQuantityInputProps {
+  hint?: string;
   servingUnit: string;
   servingSize: number;
   mode: QuantityMode;
@@ -16,7 +17,7 @@ interface MealPlanQuantityInputProps {
 
 export const MealPlanQuantityInput: React.FC<MealPlanQuantityInputProps> = ({
   servingUnit, servingSize, mode, servingsValue, foodQuantityValue,
-  onModeChange, onServingsChange, onFoodQuantityChange,
+  onModeChange, onServingsChange, onFoodQuantityChange, hint,
 }) => {
   const foodUnit = supportsFoodUnitQuantity({ serving_unit: servingUnit });
   return (
@@ -38,8 +39,8 @@ export const MealPlanQuantityInput: React.FC<MealPlanQuantityInputProps> = ({
         placeholder="1"
         accessibilityLabel={mode === "servings" ? "Servings" : `Quantity in ${servingUnit}`}
       />
-      {foodUnit && mode === "servings" && servingSize > 0 ? <Text style={styles.quantityHint}>1 serving = {formatFoodQuantity(servingSize)} {servingUnit}</Text> : null}
-      {foodUnit && mode === "food-unit" ? <Text style={styles.quantityHint}>Equivalent to {Number.isFinite(Number(foodQuantityValue)) && Number(foodQuantityValue) > 0 && servingSize > 0 ? formatFoodQuantity(Number(foodQuantityValue) / servingSize) : "—"} servings</Text> : null}
+      {hint !== undefined ? <Text style={styles.quantityHint}>{hint}</Text> : foodUnit && mode === "servings" && servingSize > 0 ? <Text style={styles.quantityHint}>1 serving = {formatFoodQuantity(servingSize)} {servingUnit}</Text> : null}
+      {hint === undefined && foodUnit && mode === "food-unit" ? <Text style={styles.quantityHint}>Equivalent to {Number.isFinite(Number(foodQuantityValue)) && Number(foodQuantityValue) > 0 && servingSize > 0 ? formatFoodQuantity(Number(foodQuantityValue) / servingSize) : "—"} servings</Text> : null}
     </>
   );
 };

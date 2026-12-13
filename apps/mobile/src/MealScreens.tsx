@@ -6,6 +6,8 @@ import {
   TouchableOpacity,
   ScrollView,
   TextInput,
+  KeyboardAvoidingView,
+  Platform,
   Alert,
   ActivityIndicator,
 } from "react-native";
@@ -19,6 +21,8 @@ import { getMealDatePresentation } from "./mealDatePresentation";
 import { formatFiberAmount, getCalorieBalancePresentation } from "./calorieBalancePresentation";
 import { getMealSectionCalories, MEAL_SECTION_NAMES } from "./mealSectionPresentation";
 import { resolveDailyTargetPresentation } from "./dailyTargetPresentation";
+import { MealPlanQuantityInput } from "./MealPlanQuantityInput";
+import { mealQuantityHint, startMealQuantity, resolveMealQuantity, switchMealQuantity, typeMealQuantity } from "./mealQuantity";
 
 
 export const getTodayDateString = (): string => {
@@ -352,7 +356,12 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [foods, setFoods] = useState<Food[]>([]);
   const [selectedFood, setSelectedFood] = useState<Food | null>(null);
-  const [quantity, setQuantity] = useState("1");
+  const [quantity, setQuantity] = useState<ReturnType<typeof startMealQuantity>>(null);
+  const resolved = quantity ? resolveMealQuantity(quantity) : null;
+  const changeQuantity = (value: string) => {
+    setSaveError(null);
+    if (quantity) setQuantity(typeMealQuantity(quantity, value));
+  };
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -383,7 +392,10 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
         const entry = await mealClient.getMealEntryById(editingEntryId);
         const mealType = types.find((t) => t.id === entry.meal_type_id);
         setSelectedMealType(mealType || types[0]);
-        setQuantity(entry.quantity_value.toString());
+        setQuantity(startMealQuantity({
+          serving_size: entry.food_serving_size,
+          serving_unit: entry.food_serving_unit,
+        }, entry));
         setSearchQuery(entry.food_name);
         setSelectedFood({
           id: entry.food_id,
@@ -438,11 +450,12 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
   }, [searchQuery, selectedFood, searchAttempt]);
 
   const handleSave = async () => {
-    if (!selectedMealType || !selectedFood || !quantity) {
+    if (!selectedMealType || !selectedFood) {
       Alert.alert("Error", "Please fill in all fields");
       return;
     }
 
+    if (!quantity || !resolved || "error" in resolved) return;
     setIsSaving(true);
     setSaveError(null);
     try {
@@ -451,16 +464,16 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
           editingEntryId,
           selectedFood.id,
           selectedMealType.id,
-          parseFloat(quantity),
-          selectedFood.serving_unit,
+          resolved.amount,
+          quantity.unit,
           selectedDate
         );
       } else {
         await mealClient.createMealEntry(
           selectedFood.id,
           selectedMealType.id,
-          parseFloat(quantity),
-          selectedFood.serving_unit,
+          resolved.amount,
+          quantity.unit,
           selectedDate
         );
       }
@@ -478,6 +491,7 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
   }
 
   return (
+    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === "ios" ? "padding" : "height"}>
     <ScrollView
       style={styles.container}
       contentContainerStyle={styles.formContent}
@@ -536,6 +550,8 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
           value={searchQuery}
           onChangeText={(text) => {
             setSelectedFood(null);
+            setQuantity(null);
+            setSaveError(null);
             setSearchQuery(text);
           }}
         />
@@ -572,6 +588,8 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
                 style={styles.foodSearchResult}
                 onPress={() => {
                   setSelectedFood(food);
+                  setQuantity(startMealQuantity(food));
+                  setSaveError(null);
                   setSearchQuery(food.name);
                   setFoods([]);
                 }}
@@ -591,27 +609,35 @@ const AddMealForm: React.FC<AddMealFormProps> = ({
         ) : null}
       </View>
 
-      <View style={styles.formSection}>
-        <Text style={styles.label}>
-          Quantity ({selectedFood?.serving_unit || "unit"})
-        </Text>
-        <TextInput
-          style={styles.input}
-          placeholder="1"
-          keyboardType="decimal-pad"
-          value={quantity}
-          onChangeText={setQuantity}
-        />
-      </View>
+      {selectedFood && (quantity && resolved ? (
+        <View style={styles.formSection}>
+          <MealPlanQuantityInput
+            servingSize={quantity.size}
+            servingUnit={quantity.unit}
+            mode={quantity.mode}
+            servingsValue={quantity.mode === "servings" ? quantity.value : ""}
+            foodQuantityValue={quantity.mode === "food-unit" ? quantity.value : ""}
+            onModeChange={(mode) => setQuantity(switchMealQuantity(quantity, mode))}
+            onServingsChange={changeQuantity}
+            onFoodQuantityChange={changeQuantity}
+            hint={mealQuantityHint(quantity)}
+          />
+          {"error" in resolved && <Text accessibilityRole="alert" style={styles.quantityError}>{resolved.error}</Text>}
+        </View>
+      ) : (
+        <StatePanel kind="error" title="Quantity unavailable" message="The serving size or saved quantity is missing or incompatible. Select a food with valid serving details." />
+      ))}
 
       <PrimaryButton
         style={styles.saveButton}
         onPress={handleSave}
+        disabled={!resolved || "error" in resolved}
         loading={isSaving}
         label={editingEntryId ? "Update meal" : "Add meal"}
       />
       {saveError ? <StatePanel kind="error" title="Couldn’t save food" message={saveError} /> : null}
     </ScrollView>
+    </KeyboardAvoidingView>
   );
 };
 
@@ -691,6 +717,6 @@ const styles = StyleSheet.create({
   foodSearchResult: { minHeight: 60, justifyContent: "center", paddingHorizontal: spacing.md, paddingVertical: spacing.sm, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.divider },
   foodName: { ...typography.body, fontWeight: "600" },
   foodServing: { ...typography.caption, marginTop: 2 },
-  input: { minHeight: sizes.inputHeight, borderWidth: 1, borderColor: colors.border, borderRadius: radii.input, backgroundColor: colors.surface, paddingHorizontal: spacing.md, fontFamily: fontFamilies.regular, fontSize: sizes.body, color: colors.textPrimary },
+  quantityError: { ...typography.secondary, color: colors.error },
   saveButton: { marginTop: spacing.sm },
 });

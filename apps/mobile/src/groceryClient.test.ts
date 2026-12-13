@@ -77,36 +77,35 @@ describe("isExpired", () => {
     assert.strictEqual(isExpired(makeItem(undefined)), false);
   });
 
-  test("returns false for a future date", () => {
-    const futureDate = new Date();
-    futureDate.setDate(futureDate.getDate() + 30);
-    const iso = futureDate.toISOString().slice(0, 10);
-    assert.strictEqual(isExpired(makeItem(iso)), false);
-  });
+  // Fixed local 01:00 catches UTC date drift in time zones such as Asia/Kolkata.
+  const cases = [
+    ["returns false for a future date", "2026-05-15", false],
+    ["returns true for a past date", "2026-03-16", true],
+    ["returns true for today's date (expires today)", "2026-04-15", true],
+    ["returns false for tomorrow's date", "2026-04-16", false],
+    ["returns true for yesterday's date", "2026-04-14", true],
+  ] as const;
 
-  test("returns true for a past date", () => {
-    const pastDate = new Date();
-    pastDate.setDate(pastDate.getDate() - 30);
-    const iso = pastDate.toISOString().slice(0, 10);
-    assert.strictEqual(isExpired(makeItem(iso)), true);
-  });
+  for (const [name, expiry, expected] of cases) {
+    test(name, (t) => {
+      t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 3, 15, 1) });
+      assert.strictEqual(isExpired(makeItem(expiry)), expected);
+    });
+  }
 
-  test("returns true for today's date (expires today)", () => {
-    const today = new Date().toISOString().slice(0, 10);
-    assert.strictEqual(isExpired(makeItem(today)), true);
-  });
+  const boundaries = [
+    ["local midnight", new Date(2026, 3, 16), "2026-04-16"],
+    ["month-end rollover", new Date(2026, 4, 1), "2026-05-01"],
+    ["year-end rollover", new Date(2027, 0, 1), "2027-01-01"],
+  ] as const;
 
-  test("returns false for tomorrow's date", () => {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const iso = tomorrow.toISOString().slice(0, 10);
-    assert.strictEqual(isExpired(makeItem(iso)), false);
-  });
-
-  test("returns true for yesterday's date", () => {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const iso = yesterday.toISOString().slice(0, 10);
-    assert.strictEqual(isExpired(makeItem(iso)), true);
-  });
+  for (const [name, midnight, expiry] of boundaries) {
+    test(`expires exactly at ${name}`, (t) => {
+      const item = makeItem(expiry);
+      t.mock.timers.enable({ apis: ["Date"], now: midnight.getTime() - 1 });
+      assert.strictEqual(isExpired(item), false);
+      t.mock.timers.tick(1);
+      assert.strictEqual(isExpired(item), true);
+    });
+  }
 });

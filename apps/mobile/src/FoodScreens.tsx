@@ -5,12 +5,13 @@ import {
   View,
   TouchableOpacity,
   ScrollView,
-  ActivityIndicator,
   TextInput,
   FlatList,
   Alert,
 } from "react-native";
 import { foodClient, Food, FoodCategory } from "./foodClient";
+import { LoadingState, SecondaryButton, StatePanel } from "./components";
+import { createFoodSearchState, idleFoodSearch } from "./foodSearchState";
 import { MealPlanCategory } from "./mealPlanClient";
 import { isValidServings } from "./mealPlanAddItem";
 import {
@@ -34,69 +35,24 @@ export const FoodSearchScreen: React.FC<FoodSearchScreenProps> = ({
   onCancel,
   title = "Search Foods",
 }) => {
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState<number | undefined>(undefined);
-  const [categories, setCategories] = useState<FoodCategory[]>([]);
-  const [foods, setFoods] = useState<Food[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [isLoadingCategories, setIsLoadingCategories] = useState(true);
-  const [offset, setOffset] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState(idleFoodSearch);
+  const [search] = useState(() => createFoodSearchState(foodClient.searchFoods, setState));
+  const { query, category: selectedCategory, foods, status, error } = state;
+  const [categories, setCategories] = useState<FoodCategory[] | null>(null);
+  const [categoryError, setCategoryError] = useState(false);
+  const [categoryAttempt, setCategoryAttempt] = useState(0);
+
+  useEffect(() => search.invalidate, [search]);
 
   useEffect(() => {
-    loadCategories();
-  }, []);
-
-  useEffect(() => {
-    setOffset(0);
-    setFoods([]);
-    if (searchQuery.length > 0 || selectedCategory !== undefined) {
-      searchFoods(0);
-    }
-  }, [searchQuery, selectedCategory]);
-
-  const loadCategories = async () => {
-    try {
-      setIsLoadingCategories(true);
-      setError(null);
-      const cats = await foodClient.getCategories();
-      setCategories(cats);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to load categories";
-      setError(message);
-      Alert.alert("Error", message);
-    } finally {
-      setIsLoadingCategories(false);
-    }
-  };
-
-  const searchFoods = async (newOffset: number) => {
-    try {
-      setError(null);
-      setIsLoading(true);
-      const result = await foodClient.searchFoods(searchQuery, selectedCategory, 50, newOffset);
-      if (newOffset === 0) {
-        setFoods(result.foods);
-      } else {
-        setFoods([...foods, ...result.foods]);
-      }
-      setOffset(newOffset);
-      setHasMore(result.pagination.hasMore);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Search failed";
-      setError(message);
-      Alert.alert("Error", message);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleLoadMore = () => {
-    if (!isLoading && hasMore) {
-      searchFoods(offset + 50);
-    }
-  };
+    let active = true;
+    setCategoryError(false);
+    foodClient.getCategories().then(
+      (items) => { if (active) setCategories(items); },
+      () => { if (active) setCategoryError(true); },
+    );
+    return () => { active = false; };
+  }, [categoryAttempt]);
 
   const renderFoodItem = ({ item }: { item: Food }) => (
     <TouchableOpacity
@@ -127,74 +83,77 @@ export const FoodSearchScreen: React.FC<FoodSearchScreenProps> = ({
         <TextInput
           style={styles.searchInput}
           placeholder="Search food by name..."
-          value={searchQuery}
-          onChangeText={setSearchQuery}
+          value={query}
+          onChangeText={search.setQuery}
           placeholderTextColor="#999"
         />
       </View>
 
-      {isLoadingCategories ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={colors.accent} />
-        </View>
+      {categoryError ? (
+        <StatePanel
+          style={styles.categoryError}
+          kind="error"
+          title="Categories unavailable"
+          action={<SecondaryButton label="Retry categories" onPress={() => setCategoryAttempt((n) => n + 1)} />}
+        />
+      ) : categories === null ? (
+        <LoadingState label="Loading categories…" />
       ) : (
-        <>
-          <ScrollView style={styles.categoriesScroll} horizontal showsHorizontalScrollIndicator={false}>
+        <ScrollView style={styles.categoriesScroll} horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false}>
+          <TouchableOpacity
+            style={[styles.categoryButton, selectedCategory === undefined && styles.categoryButtonActive]}
+            onPress={() => search.setCategory(undefined)}
+          >
+            <Text
+              style={[styles.categoryButtonText, selectedCategory === undefined && styles.categoryButtonTextActive]}
+            >
+              All
+            </Text>
+          </TouchableOpacity>
+          {categories.map((cat) => (
             <TouchableOpacity
-              style={[styles.categoryButton, selectedCategory === undefined && styles.categoryButtonActive]}
-              onPress={() => setSelectedCategory(undefined)}
+              key={cat.id}
+              style={[styles.categoryButton, selectedCategory === cat.id && styles.categoryButtonActive]}
+              onPress={() => search.setCategory(cat.id)}
             >
               <Text
-                style={[styles.categoryButtonText, selectedCategory === undefined && styles.categoryButtonTextActive]}
+                style={[
+                  styles.categoryButtonText,
+                  selectedCategory === cat.id && styles.categoryButtonTextActive,
+                ]}
               >
-                All
+                {cat.name}
               </Text>
             </TouchableOpacity>
-            {categories.map((cat) => (
-              <TouchableOpacity
-                key={cat.id}
-                style={[styles.categoryButton, selectedCategory === cat.id && styles.categoryButtonActive]}
-                onPress={() => setSelectedCategory(cat.id)}
-              >
-                <Text
-                  style={[
-                    styles.categoryButtonText,
-                    selectedCategory === cat.id && styles.categoryButtonTextActive,
-                  ]}
-                >
-                  {cat.name}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-
-          {error && (
-            <View style={styles.errorContainer}>
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-          )}
-
-          {foods.length === 0 && !isLoading && !error && (
-            <View style={styles.emptyContainer}>
-              <Text style={styles.emptyText}>
-                {searchQuery || selectedCategory ? "No foods found" : "Search or select a category"}
-              </Text>
-            </View>
-          )}
-
-          <FlatList
-            data={foods}
-            renderItem={renderFoodItem}
-            keyExtractor={(item) => item.id.toString()}
-            style={styles.foodList}
-            onEndReached={handleLoadMore}
-            onEndReachedThreshold={0.5}
-            ListFooterComponent={
-              isLoading && foods.length > 0 ? <ActivityIndicator size="small" color={colors.accent} style={styles.footerLoader} /> : null
-            }
-          />
-        </>
+          ))}
+        </ScrollView>
       )}
+
+      <FlatList
+        data={foods}
+        renderItem={renderFoodItem}
+        keyExtractor={(item) => item.id.toString()}
+        style={styles.foodList}
+        keyboardShouldPersistTaps="handled"
+        onEndReached={search.loadMore}
+        onEndReachedThreshold={0.5}
+        ListEmptyComponent={
+          status === "loading" ? <LoadingState label="Searching foods…" /> :
+          status === "empty" ? <StatePanel kind="empty" title="No foods found" message="Try another name or category." /> :
+          status === "idle" ? <Text style={styles.emptyText}>Search or select a category</Text> : null
+        }
+        ListFooterComponent={
+          status === "loading-more" ? <LoadingState label="Loading more foods…" /> :
+          status === "error" || status === "page-error" ? (
+            <StatePanel
+              kind="error"
+              title={status === "page-error" ? "Couldn’t load more foods" : "Search failed"}
+              message={error}
+              action={<SecondaryButton label={status === "page-error" ? "Retry loading more" : "Retry search"} onPress={search.retry} />}
+            />
+          ) : null
+        }
+      />
     </View>
   );
 };
@@ -380,11 +339,8 @@ const styles = StyleSheet.create({
   categoryButtonActive: { backgroundColor: colors.accentTint, borderColor: colors.accent },
   categoryButtonText: { fontFamily: fontFamilies.medium, fontSize: sizes.secondary, lineHeight: sizes.secondaryLine, color: colors.textSecondary, fontWeight: "500" },
   categoryButtonTextActive: { color: colors.accent, fontWeight: "700" },
-  loadingContainer: { flex: 1, justifyContent: "center", alignItems: "center", gap: spacing.sm },
-  emptyContainer: { flex: 1, justifyContent: "center", alignItems: "center", paddingHorizontal: spacing.xl },
-  emptyText: { ...typography.secondary, textAlign: "center" },
-  errorContainer: { backgroundColor: colors.errorTint, padding: spacing.md, marginHorizontal: spacing.screen, marginVertical: spacing.xs, borderRadius: radii.control, borderWidth: 1, borderColor: colors.error },
-  errorText: { color: colors.error, fontFamily: fontFamilies.bold, fontSize: sizes.secondary, lineHeight: sizes.secondaryLine },
+  emptyText: { ...typography.secondary, textAlign: "center", paddingVertical: spacing.xl },
+  categoryError: { marginHorizontal: spacing.screen, marginVertical: spacing.xs },
   foodList: { flex: 1, paddingHorizontal: spacing.screen, paddingTop: spacing.xs },
   foodItem: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", minHeight: 80, paddingVertical: spacing.md, paddingHorizontal: spacing.md, marginVertical: spacing.xs, backgroundColor: colors.surface, borderRadius: radii.control, borderWidth: 1, borderColor: colors.border },
   foodItemContent: { flex: 1, gap: spacing.xxs },
@@ -392,7 +348,6 @@ const styles = StyleSheet.create({
   foodServing: { ...typography.caption },
   foodCalories: { fontFamily: fontFamilies.bold, fontSize: sizes.secondary, lineHeight: sizes.secondaryLine, fontWeight: "700", color: colors.accent, fontVariant: ["tabular-nums"] },
   arrow: { fontFamily: fontFamilies.bold, fontSize: 26, lineHeight: 30, color: colors.textSecondary, marginLeft: spacing.sm },
-  footerLoader: { marginVertical: spacing.md },
   detailContent: { paddingHorizontal: spacing.screen, paddingTop: spacing.md, paddingBottom: spacing.xl, gap: spacing.md },
   detailHeader: { minHeight: 62, flexDirection: "row", alignItems: "center", gap: spacing.sm },
   backButton: { fontFamily: fontFamilies.bold, fontSize: sizes.body, lineHeight: sizes.bodyLine, color: colors.accent, fontWeight: "700", paddingVertical: spacing.sm },

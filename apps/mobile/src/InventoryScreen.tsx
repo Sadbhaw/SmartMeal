@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -21,7 +21,6 @@ import DateTimePicker, {
 import {
   createInventoryItem,
   deleteInventoryItem,
-  getInventory,
   updateInventoryItem,
   type InventoryItem,
   type InventoryItemInput,
@@ -29,10 +28,10 @@ import {
 import { formatLocalDateOnly } from './groceryDateUtils';
 import { foodClient, type Food } from './foodClient';
 import { colors, fontFamilies, radii, sizes, spacing, typography } from './theme';
-import { LatestRequestGate } from './latestRequest';
+import type { InventoryState, InventorySync } from './inventorySync';
 import { createInventoryAccessibleLabel, inventoryStatusBadgeColors } from './groceryAccessibility';
 import { LoadingState, PrimaryButton, StatePanel } from './components';
-import { getGroceryListPresentation, SingleFlightRequest } from './groceryListState';
+import { getGroceryListPresentation } from './groceryListState';
 
 type ItemStatus = 'expired' | 'expiring' | 'in_stock' | 'out_of_stock';
 
@@ -109,14 +108,19 @@ const EMPTY_FORM: FormState = {
 interface InventoryScreenProps {
   onBack: () => void;
   embedded?: boolean;
-  syncedInventory?: InventoryItem[] | null;
+  inventory: InventoryState;
+  sync: InventorySync;
 }
 
-export const InventoryScreen: React.FC<InventoryScreenProps> = ({ onBack, embedded = false, syncedInventory = null }) => {
-  const [items, setItems] = useState<InventoryItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+export const InventoryScreen: React.FC<InventoryScreenProps> = ({ onBack, embedded = false, inventory, sync }) => {
+  const { items, busy, failed, purchasePendingRefresh } = inventory;
+  const loading = busy && !items.length;
+  const refreshing = busy && items.length > 0;
+  const error = !failed ? null : purchasePendingRefresh
+    ? 'Your purchase was recorded. Stock may be out of date. Retry the inventory refresh only.'
+    : items.length
+      ? 'Inventory could not be refreshed. Your current items are still shown.'
+      : 'Inventory could not be loaded. Check your connection and retry.';
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<InventoryItem | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -130,53 +134,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ onBack, embedd
   const [foodSearchLoading, setFoodSearchLoading] = useState(false);
   const [foodSearchError, setFoodSearchError] = useState<string | null>(null);
   const [selectedFood, setSelectedFood] = useState<Pick<Food, 'id' | 'name' | 'serving_size' | 'serving_unit'> | null>(null);
-  const inventoryRequests = useRef(new LatestRequestGate());
-  const inventoryLoad = useRef(new SingleFlightRequest());
-  const itemsRef = useRef(items);
-
-  useEffect(() => {
-    itemsRef.current = items;
-  }, [items]);
-
-  const load = useCallback((isRefresh = false) => inventoryLoad.current.run(async () => {
-    const request = inventoryRequests.current.begin();
-    if (isRefresh) setRefreshing(true);
-    else setLoading(true);
-    setError(null);
-    try {
-      const data = await getInventory();
-      if (inventoryRequests.current.isCurrent(request)) {
-        itemsRef.current = data;
-        setItems(data);
-      }
-    } catch (e: any) {
-      if (inventoryRequests.current.isCurrent(request)) {
-        setError(itemsRef.current.length > 0
-          ? 'Inventory could not be refreshed. Your current items are still shown.'
-          : 'Inventory could not be loaded. Check your connection and retry.');
-      }
-    } finally {
-      if (inventoryRequests.current.isCurrent(request)) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
-  }), []);
-
-  useEffect(() => {
-    load();
-    return () => inventoryRequests.current.invalidate();
-  }, [load]);
-
-  useEffect(() => {
-    if (syncedInventory === null) return;
-    inventoryRequests.current.invalidate();
-    itemsRef.current = syncedInventory;
-    setItems(syncedInventory);
-    setError(null);
-    setLoading(false);
-    setRefreshing(false);
-  }, [syncedInventory]);
+  useEffect(() => { void sync.refresh(); }, [sync]);
 
   const openCreate = () => {
     setEditing(null);
@@ -287,7 +245,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ onBack, embedd
         await createInventoryItem(input);
       }
       setModalOpen(false);
-      await load();
+      await sync.afterMutation();
     } catch (e: any) {
       Alert.alert('Error', e?.message || 'Failed to save item.');
     } finally {
@@ -300,7 +258,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ onBack, embedd
     try {
       await deleteInventoryItem(deleteTarget.id);
       setDeleteTarget(null);
-      await load();
+      await sync.afterMutation();
     } catch (e: any) {
       Alert.alert('Error', e?.message || 'Failed to delete item.');
     }
@@ -382,7 +340,7 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ onBack, embedd
         renderItem={renderItem}
         contentContainerStyle={styles.listContent}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => load(true)} />
+          <RefreshControl refreshing={refreshing} onRefresh={sync.refresh} />
         }
         ListEmptyComponent={
           listPresentation === 'loading' ? (
@@ -403,8 +361,8 @@ export const InventoryScreen: React.FC<InventoryScreenProps> = ({ onBack, embedd
                 message={error}
                 action={(
                   <PrimaryButton
-                    label="Retry"
-                    onPress={() => void load(items.length > 0)}
+                    label={purchasePendingRefresh ? 'Retry inventory refresh' : 'Retry'}
+                    onPress={sync.refresh}
                     loading={loading || refreshing}
                     style={styles.retryButton}
                   />

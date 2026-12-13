@@ -31,7 +31,7 @@ import {
   formatShoppingQuantity,
   isValidPurchaseQuantity,
 } from "./shoppingListData";
-import { getInventory, type InventoryItem } from "./groceryClient";
+import type { InventoryState, InventorySync } from "./inventorySync";
 import {fontFamilies,  colors, radii, sizes, spacing, typography } from "./theme";
 import { createShoppingCheckboxLabel } from "./groceryAccessibility";
 import { LatestRequestGate } from "./latestRequest";
@@ -42,7 +42,8 @@ import { formatLocalDateOnly } from "./groceryDateUtils";
 interface Props {
   onBack: () => void;
   embedded?: boolean;
-  onInventorySync: (items: InventoryItem[]) => void;
+  inventory: InventoryState;
+  sync: InventorySync;
 }
 
 interface FormState {
@@ -66,7 +67,7 @@ const parseDateOnly = (value: string): Date => {
 const toDateOnlyString = (date: Date): string =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
-export const ShoppingListScreen: React.FC<Props> = ({ onBack, embedded = false, onInventorySync }) => {
+export const ShoppingListScreen: React.FC<Props> = ({ onBack, embedded = false, inventory, sync }) => {
   const [items, setItems] = useState<ShoppingListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -85,6 +86,12 @@ export const ShoppingListScreen: React.FC<Props> = ({ onBack, embedded = false, 
   const [purchaseTarget, setPurchaseTarget] = useState<ShoppingListItem | null>(null);
   const [purchaseQuantity, setPurchaseQuantity] = useState("");
   const [purchaseLoading, setPurchaseLoading] = useState(false);
+  const purchaseInFlight = useRef(false);
+  const mounted = useRef(false);
+  React.useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const shoppingListRequests = useRef(new LatestRequestGate());
   const shoppingListLoad = useRef(new SingleFlightRequest());
   const itemsRef = useRef(items);
@@ -241,44 +248,49 @@ export const ShoppingListScreen: React.FC<Props> = ({ onBack, embedded = false, 
   };
 
   const openPurchase = (item: ShoppingListItem) => {
+    if (purchaseInFlight.current) return;
     setPurchaseTarget(item);
     setPurchaseQuantity("");
   };
 
   const handlePurchase = async () => {
-    if (!purchaseTarget || !purchaseTarget.quantity_unit) return;
+    if (!purchaseTarget || !purchaseTarget.quantity_unit || purchaseInFlight.current) return;
+    const { id, quantity_unit: unit } = purchaseTarget;
     const quantity = Number(purchaseQuantity.trim());
     if (!isValidPurchaseQuantity(purchaseQuantity)) {
       Alert.alert("Invalid quantity", "Enter an actual received quantity greater than zero, with up to six decimal places.");
       return;
     }
+    purchaseInFlight.current = true;
     setPurchaseLoading(true);
+    let result;
     try {
-      const result = await purchaseShoppingListItem(purchaseTarget.id, quantity, purchaseTarget.quantity_unit);
-      setPurchaseTarget(null);
-      let inventoryRefreshFailed = false;
-      try {
-        const inventory = await getInventory();
-        onInventorySync(inventory);
-      } catch {
-        inventoryRefreshFailed = true;
+      result = await sync.purchase(() => purchaseShoppingListItem(id, quantity, unit));
+    } catch (e) {
+      if (mounted.current) {
+        const reason = e instanceof Error ? e.message : "No confirmation received.";
+        Alert.alert("Purchase not confirmed", `${reason} Refresh the shopping list before trying again.`);
       }
-      await load();
-      if (inventoryRefreshFailed) {
-        Alert.alert("Purchase recorded", "Inventory was updated, but its refresh failed. Reopen Inventory to load the latest stock.");
-        return;
-      }
-      Alert.alert(
-        result.already_purchased ? "Already purchased" : "Purchase recorded",
-        result.already_purchased
-          ? `This item was already added to inventory as ${formatShoppingQuantity(result.received_quantity, result.unit)}.`
-          : `${formatShoppingQuantity(result.received_quantity, result.unit)} was added to inventory.`
-      );
-    } catch (e: any) {
-      Alert.alert("Purchase failed", e?.message || "Failed to update inventory. You can retry safely.");
+      return;
     } finally {
-      setPurchaseLoading(false);
+      purchaseInFlight.current = false;
+      if (mounted.current) setPurchaseLoading(false);
     }
+    if (!result || !mounted.current) return;
+    setPurchaseTarget(null);
+    // Keep the confirmed receipt visible even if the independent list reload fails.
+    setItems(current => current.map(item => item.id === id ? {
+      ...item, is_purchased: true, received_quantity: result.received_quantity,
+      received_unit: result.unit, purchased_at: result.purchased_at,
+    } : item));
+    shoppingListLoad.current = new SingleFlightRequest();
+    void load();
+    Alert.alert(
+      result.already_purchased ? "Already purchased" : "Purchase recorded",
+      result.already_purchased
+        ? `This item was already added to inventory as ${formatShoppingQuantity(result.received_quantity, result.unit)}.`
+        : `${formatShoppingQuantity(result.received_quantity, result.unit)} was added to inventory.`
+    );
   };
 
   const renderItem = ({ item }: { item: ShoppingListItem }) => (
@@ -393,6 +405,16 @@ export const ShoppingListScreen: React.FC<Props> = ({ onBack, embedded = false, 
           onDismiss={() => setDatePickerOpen(false)}
         />
       ) : null}
+      {inventory.purchasePendingRefresh && inventory.failed && (
+        <View accessibilityLiveRegion="polite" style={styles.syncNotice}>
+          <StatePanel
+            kind="error"
+            title="Purchase recorded"
+            message="Inventory couldn’t refresh. Retry to see the latest stock. Your purchase won’t be repeated."
+            action={<PrimaryButton label="Retry inventory refresh" onPress={sync.refresh} loading={inventory.busy} />}
+          />
+        </View>
+      )}
       <FlatList
         data={items}
         keyExtractor={(it) => String(it.id)}
@@ -574,38 +596,47 @@ export const ShoppingListScreen: React.FC<Props> = ({ onBack, embedded = false, 
 
       <Modal visible={!!purchaseTarget} animationType="slide" transparent onRequestClose={() => setPurchaseTarget(null)}>
         <View style={styles.modalOverlay}>
-          <View style={styles.previewCard}>
-            <Text style={styles.modalTitle}>Confirm Purchase</Text>
-            <Text style={styles.previewFoodName}>{purchaseTarget?.name}</Text>
-            <Text style={styles.itemMeta}>
-              Planned missing amount: {purchaseTarget?.quantity_value} {purchaseTarget?.quantity_unit}
-            </Text>
-            <Text style={styles.label}>Actual quantity received ({purchaseTarget?.quantity_unit})</Text>
-            <TextInput
-              style={styles.input}
-              accessibilityLabel={`Actual quantity received${purchaseTarget?.quantity_unit ? ` in ${purchaseTarget.quantity_unit}` : ''}`}
-              value={purchaseQuantity}
-              onChangeText={setPurchaseQuantity}
-              keyboardType="decimal-pad"
-              placeholder="Enter received quantity"
-            />
-            <Text style={styles.itemMeta}>This exact amount will be added to inventory once.</Text>
-            <View style={styles.modalActions}>
-              <Pressable style={styles.cancelBtn} onPress={() => setPurchaseTarget(null)} accessibilityRole="button" accessibilityLabel="Cancel purchase">
-                <Text style={styles.cancelBtnText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.saveBtn, purchaseLoading && { opacity: 0.6 }]}
-                onPress={handlePurchase}
-                disabled={purchaseLoading}
-                accessibilityRole="button"
-                accessibilityLabel={purchaseLoading ? `Saving received quantity for ${purchaseTarget?.name ?? "item"}` : `Confirm received quantity for ${purchaseTarget?.name ?? "item"}`}
-                accessibilityState={{ disabled: purchaseLoading }}
+          <KeyboardAvoidingView style={styles.keyboardAvoider} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+            <View style={styles.previewCard}>
+              <ScrollView
+                style={styles.formScroll}
+                contentContainerStyle={styles.formScrollContent}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
               >
-                <Text style={styles.saveBtnText}>{purchaseLoading ? "Saving…" : "Confirm Received"}</Text>
-              </Pressable>
+                <Text style={styles.modalTitle}>Confirm Purchase</Text>
+                <Text style={styles.previewFoodName}>{purchaseTarget?.name}</Text>
+                <Text style={styles.itemMeta}>
+                  Planned missing amount: {purchaseTarget?.quantity_value} {purchaseTarget?.quantity_unit}
+                </Text>
+                <Text style={styles.label}>Actual quantity received ({purchaseTarget?.quantity_unit})</Text>
+                <TextInput
+                  style={styles.input}
+                  accessibilityLabel={`Actual quantity received${purchaseTarget?.quantity_unit ? ` in ${purchaseTarget.quantity_unit}` : ''}`}
+                  value={purchaseQuantity}
+                  onChangeText={setPurchaseQuantity}
+                  keyboardType="decimal-pad"
+                  placeholder="Enter received quantity"
+                />
+                <Text style={styles.itemMeta}>This exact amount will be added to inventory once.</Text>
+                <View style={styles.modalActions}>
+                  <Pressable style={styles.cancelBtn} onPress={() => setPurchaseTarget(null)} accessibilityRole="button" accessibilityLabel="Cancel purchase">
+                    <Text style={styles.cancelBtnText}>Cancel</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.saveBtn, purchaseLoading && { opacity: 0.6 }]}
+                    onPress={handlePurchase}
+                    disabled={purchaseLoading}
+                    accessibilityRole="button"
+                    accessibilityLabel={purchaseLoading ? `Saving received quantity for ${purchaseTarget?.name ?? "item"}` : `Confirm received quantity for ${purchaseTarget?.name ?? "item"}`}
+                    accessibilityState={{ disabled: purchaseLoading }}
+                  >
+                    <Text style={styles.saveBtnText}>{purchaseLoading ? "Saving…" : "Confirm Received"}</Text>
+                  </Pressable>
+                </View>
+              </ScrollView>
             </View>
-          </View>
+          </KeyboardAvoidingView>
         </View>
       </Modal>
     </View>
@@ -659,6 +690,7 @@ const styles = StyleSheet.create({
   headerActionText: { color: colors.inverseText, fontFamily: fontFamilies.bold, fontSize: sizes.secondary, fontWeight: '700' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(18, 25, 24, 0.4)', justifyContent: 'flex-end' },
   keyboardAvoider: { flex: 1, justifyContent: 'flex-end' },
+  syncNotice: { marginHorizontal: spacing.screen, marginVertical: spacing.xs },
   modalCard: { backgroundColor: colors.surface, borderTopLeftRadius: radii.card, borderTopRightRadius: radii.card, padding: spacing.lg, maxHeight: '90%' },
   formScroll: { flexShrink: 1 },
   formScrollContent: { paddingBottom: spacing.sm },
