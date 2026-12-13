@@ -1,332 +1,142 @@
-# SmartMeal — AI-Powered Meal Planning
+# SmartMeal
 
-A personalized nutrition and meal planning application powered by AI. Users set goals (weight loss, muscle gain, maintenance), track their nutrition, and receive intelligent meal recommendations.
+SmartMeal is a personalized nutrition, meal planning and smart grocery management application. It connects daily targets with meal choices, consumed nutrition and ingredients to buy.
 
-## Overview
+## Current status
 
-See [current Profile scope and legacy storage](docs/R4_PROFILE_SCOPE.md) for the R4 personalization changes.
+**Stages 0–8 are implemented. R1–R5 are complete.** The R4 stabilization checkpoint is secured and the MVP is under feature and UI freeze. Stage 9 verification is in progress. Stage 10 release and demonstration preparation is pending.
 
-**SmartMeal** helps users:
-- Create a personal profile with age, height, weight, and activity level
-- Set nutrition goals and receive calorie/macronutrient targets
-- Search foods, log meals, and track daily nutrition
-- Enter available groceries and get AI-assisted meal recommendations
-- Add recommended meals to daily or future meal plans
+See [Project status](docs/PROJECT_STATUS.md) for scope, acceptance evidence and next steps, or the [Technical guide](docs/TECHNICAL_GUIDE.md) for algorithms, API contracts and database operations.
 
-This is **Stage 0**: foundation setup only. User registration, authentication, full nutrition calculations, and Gemini integration are deferred to later stages.
+## Problem statement
+
+Daily energy needs vary with activity and personal goals. Planning meals around those needs gets harder when planned portions differ from what someone actually eats. Without a record of ingredients on hand, a meal plan also leaves the shopper to work out what is missing and how much to buy.
+
+## Implemented features
+
+- **Account and profile** — Register, log in, resume a session or log out. Set age, gender, height, weight, activity level and a goal of weight loss, maintenance or muscle gain.
+- **Nutrition targets** — The API estimates basal metabolic rate (BMR) and total daily energy expenditure (TDEE), sets calorie, protein, carbohydrate and fat targets, and keeps target history.
+- **Daily tracking** — Search the food database, log meals and compare consumed and remaining nutrition with daily targets on the Home dashboard.
+- **Planning** — Choose a date and add foods or recommendations to that day's plan. The deterministic engine uses nutrition targets, logged intake, food data and linked pantry inventory to suggest foods and portions.
+- **Groceries** — Track pantry stock, preview shortages for a day's plan and generate a shopping list. Confirm actual purchases on generated items to update inventory. Manual list entries stay separate.
+
+Basic height and weight remain editable. See [discontinued features](docs/PROJECT_STATUS.md#discontinued-features) for the retirement of Body Measurements tracking and Food Preferences management.
+
+## Technology stack
+
+| Component | Version or configuration |
+| --- | --- |
+| Mobile | React Native 0.86.3, React 19.2.3, Expo SDK 57 (57.0.31), TypeScript 6.0.3 |
+| REST API | Node.js, Fastify 5.12.5, TypeScript 5.9.3, `pg` 8.23.1 |
+| Authentication | JWT (`jsonwebtoken` 9.0.3), Argon2id (`argon2` 0.45.1), Expo SecureStore 57.0.4 |
+| Database | PostgreSQL 16 Alpine (`postgres:16-alpine`) via Docker Compose |
+| Local tool versions observed | Node.js 24.13.0, npm 11.21.0 with workspaces, Docker 29.10.1, Compose 5.8.1 |
+
+Package versions come from the lockfile. Local tool versions describe the development environment.
 
 ## Architecture
 
+```mermaid
+flowchart LR
+    A[Android · Expo / React Native] -->|HTTP REST| B[Fastify routes]
+    A <-->|Session tokens| C[SecureStore]
+    B --> D[Backend services]
+    D --> E[Nutrition and recommendation logic]
+    D <-->|SQL via pg| F[(PostgreSQL)]
 ```
-Android Device / Emulator
-    ↓ (React Native + Expo)
-Mobile App (http://localhost:8081)
-    ↓ (REST API over HTTP)
-Fastify Backend (http://localhost:3000)
-    ↓ (PostgreSQL driver)
-PostgreSQL Database (localhost:5432)
-```
 
-Future: AI requests (Gemini API) route exclusively through the backend.
+The API is authoritative for nutrition calculations, plan projections and grocery comparisons. The mobile client stores session tokens in SecureStore. The backend hashes passwords with Argon2id and rotates refresh tokens. Protected routes verify the access JWT and use its subject to scope personal data. Health and food catalog reads are public. Only the backend needs database credentials.
 
-## Prerequisites
+## Repository structure
 
-Verify you have:
+| Path | Contents |
+| --- | --- |
+| `apps/mobile/src/` | Screens, navigation and API clients |
+| `apps/api/src/` | Server entry point, routes, services, calculations and tests |
+| `apps/api/db/` | Migration runner and ordered SQL migrations |
+| `packages/*` | Reserved workspace pattern for shared packages. No shared package is currently tracked. |
+| `docs/` | Technical guide and project status |
+| `compose.yaml`, `.env.example` | Local PostgreSQL service and configuration template |
+
+## Local setup on Windows
+
+Use PowerShell from the repository root in each terminal. Have Git, Node.js 24.13.0 with npm, Docker with Compose running, and an Android phone with an Expo Go version compatible with SDK 57.
+
+### 1. Install dependencies and configure a development environment
 
 ```powershell
-node --version    # v18.0.0 or later
-npm --version     # v9.0.0 or later
-docker --version  # v20.0.0 or later
-docker-compose --version  # v2.0.0 or later
-git --version     # any recent version
+npm ci
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
 ```
 
-If any tool is missing, install it before proceeding.
+For a fresh local database, replace the placeholders below in the root `.env`. Keep the template's other settings. Use simple unquoted values, a unique password and a long random signing secret. Never commit this file. For an existing Docker volume, use its existing database credentials.
 
-## Initial Setup
-
-### 1. Clone and Install
-
-```powershell
-cd C:\Users\sadbh\Desktop\SmartMeal
-npm install
+```dotenv
+DB_NAME=<development_database>
+DB_USER=<development_user>
+DB_PASSWORD=<random_database_password>
+JWT_SECRET=<random_signing_secret>
 ```
 
-This installs dependencies for the root workspace and all apps/packages.
+### 2. Start PostgreSQL and the API
 
-### 2. Environment Configuration
-
-Copy `.env.example` to `.env` (already done, but review if needed):
+Compose reads the root `.env`. The API reads process variables, so load the template's simple `KEY=value` lines into this terminal first. Confirm the database settings point to development storage. **API startup automatically applies pending migrations.**
 
 ```powershell
-# C:\Users\sadbh\Desktop\SmartMeal\.env
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=smartmeal
-DB_USER=smartmeal
-DB_PASSWORD=smartmeal_dev
-
-API_HOST=0.0.0.0
-API_PORT=3000
-CORS_ORIGIN=http://localhost:8081
-
-NODE_ENV=development
-```
-
-**Do not commit `.env` to Git.** It is ignored by `.gitignore`.
-
-### 3. Start PostgreSQL
-
-```powershell
-# From the repo root
+Get-Content .env | ForEach-Object {
+    if ($_ -match '^([A-Z_][A-Z0-9_]*)=(.*)$') {
+        Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2]
+    }
+}
 npm run docker:up
+docker compose ps
 ```
 
-Watch the container start:
-
-```powershell
-npm run docker:logs
-```
-
-Wait for the `healthcheck=healthy` message. This typically takes 5-10 seconds.
-
-### 4. Verify Database Readiness
-
-```powershell
-# Optional: inspect running containers
-docker ps
-
-# Optional: connect to PostgreSQL directly (if psql is installed)
-psql -h localhost -U smartmeal -d smartmeal -c "SELECT NOW();"
-```
-
-## Running the Application
-
-### Start the API
+Wait for `postgres` to become healthy, then run in the same terminal.
 
 ```powershell
 npm run api
 ```
 
-Expected output:
-```
-✓ API running at http://0.0.0.0:3000
-```
+### 3. Check the API and connect Android
 
-### Test the Health Endpoints
-
-In another terminal:
+In a second terminal, check the default API port and identify the PC's active network adapter.
 
 ```powershell
-# From anywhere (or use curl/Postman if available)
-curl http://localhost:3000/health
-# Response: {"status":"ok","timestamp":"2026-10-06T02:30:00.000Z"}
-
-curl http://localhost:3000/health/ready
-# Response: {"status":"ok","database":"connected","timestamp":"2026-10-06T02:30:00.000Z"}
+Invoke-RestMethod http://localhost:3000/health
+Invoke-RestMethod http://localhost:3000/health/ready
+ipconfig
 ```
 
-### Start the Mobile App
+Liveness returns `status` of `ok`. Readiness also checks PostgreSQL and returns `database` of `connected` on success or HTTP 503 on failure.
 
-In another terminal:
+Connect both devices to the same trusted Wi-Fi. Keep the template's LAN-capable API binding and allow the API and Expo through the private-network firewall. Replace the placeholder with the PC's Wi-Fi IPv4 address. On the phone, `localhost` refers to the phone.
 
 ```powershell
+$env:EXPO_PUBLIC_API_URL = "http://<PC_LAN_IPV4>:3000"
 npm run mobile
 ```
 
-Expected output:
-```
-› Using Expo Go to develop this app.
-› Ready at: exp://...
-```
+Scan the Expo QR code with Expo Go. If connection fails, try the same API base URL with `/health` in the phone browser. Expo serves the app separately from the API. Keep secrets out of `EXPO_PUBLIC_*` variables.
 
-Press `w` to open in web browser, `a` to open Android emulator, or scan the QR code with Expo Go on a physical device.
+## Testing and verification
 
-## Connecting a Physical Android Device or Emulator to the Local API
-
-By default, `localhost` inside an Android device or emulator **does not** refer to your development PC—it refers to the device itself.
-
-### Option 1: Use Expo Tunnel (Recommended for Physical Devices)
-
-Expo's tunnel automatically proxies requests through Expo's servers:
+The recorded checkpoint has **289/289 automated tests passing** (114/114 API unit tests and 175/175 mobile tests). Both TypeScript checks passed. Run these checks from the root.
 
 ```powershell
-npm run mobile
-# Press 't' to enable tunnel mode
-```
-
-The API can then be accessed via your tunnel URL. Update `CORS_ORIGIN` in `.env` if needed.
-
-### Option 2: Specify Your PC's IP (Android Emulator or Local Network)
-
-1. Find your PC's local IP:
-   ```powershell
-   ipconfig | Select-String "IPv4"
-   ```
-   Example: `192.168.1.100`
-
-2. Update the mobile app to call the API at your PC's IP instead of `localhost`. In `src/App.tsx` (future feature), use:
-   ```
-   const API_URL = "http://192.168.1.100:3000";
-   ```
-
-3. Ensure your firewall allows inbound connections on port 3000.
-
-### Option 3: Configure API_HOST
-
-If you know your PC's IP at startup, modify `.env`:
-
-```
-API_HOST=192.168.1.100
-API_PORT=3000
-```
-
-Then restart the API.
-
-## Running Tests
-
-### API Tests
-
-```powershell
-npm run test
-```
-
-This runs tests in `apps/api/src/**/*.test.ts`.
-
-### TypeScript Type Checking
-
-```powershell
+npm run test:unit --workspace=@smartmeal/api
+npm test --workspace=@smartmeal/mobile
 npm run type-check
 ```
 
-Checks both API and mobile app for TypeScript errors.
+**PostgreSQL integration verification is pending.** Root `npm test` and the API's default test script include database tests. Follow the [disposable database runbook](docs/TECHNICAL_GUIDE.md#postgresql-integration-runbook) before running them.
 
-## Common Issues & Troubleshooting
+Separately, the developer confirmed 60/60 R4 and 16/16 R5 physical Android checks (76/76 checklist entries with possible overlap).
 
-### "Cannot find module" when starting API
+## Known limitations
 
-**Problem**: Dependencies not installed.
-
-**Solution**:
-```powershell
-npm install
-npm run type-check  # Verify TypeScript compiles
-```
-
-### API fails to connect to PostgreSQL
-
-**Problem**: Docker container not running or not healthy.
-
-**Solution**:
-```powershell
-npm run docker:up
-npm run docker:logs  # Wait for "healthcheck=healthy"
-```
-
-### "EADDRINUSE: address already in use :::3000"
-
-**Problem**: Port 3000 already in use.
-
-**Solution**: Change `API_PORT` in `.env` or stop the conflicting process.
-
-### Mobile app cannot reach the API
-
-**Problem**: Misconfigured API URL or firewall blocking.
-
-**Solution**:
-1. Verify the API is running: `curl http://localhost:3000/health`
-2. Check your PC's IP: `ipconfig | Select-String "IPv4"`
-3. Ensure firewall allows port 3000
-4. If using an emulator, try the PC's local IP instead of `localhost`
-5. If using Expo tunnel, ensure tunnel is enabled
-
-### "health/ready" returns 503 database unavailable
-
-**Problem**: Database container is starting or has crashed.
-
-**Solution**:
-```powershell
-npm run docker:logs
-# Look for errors. If needed, restart:
-npm run docker:down
-npm run docker:up
-```
-
-## Stopping Services
-
-```powershell
-# Stop Docker services
-npm run docker:down
-
-# Stop API and mobile app: use Ctrl+C in their respective terminals
-```
-
-## Development Workflow
-
-1. **Make changes** to API or mobile code
-2. **TypeScript will auto-compile** during development (or run `npm run type-check`)
-3. **Tests** can be run independently: `npm run test`
-4. **Restart the relevant service** to pick up changes
-
-## Project Structure
-
-```
-SmartMeal/
-├── apps/
-│   ├── api/                 Fastify backend
-│   │   ├── src/
-│   │   │   ├── index.ts    Main server
-│   │   │   └── health.test.ts
-│   │   ├── package.json
-│   │   ├── tsconfig.json
-│   │   └── dist/           (build output, ignored)
-│   │
-│   └── mobile/              React Native app
-│       ├── src/
-│       │   └── App.tsx     Welcome screen
-│       ├── app.json        Expo config
-│       ├── package.json
-│       ├── tsconfig.json
-│       └── assets/
-│
-├── packages/
-│   └── shared/             (placeholder for future shared types)
-│
-├── docs/
-│   └── README.md           Technical decisions
-│
-├── package.json            Workspace root
-├── compose.yaml            PostgreSQL Docker service
-├── .env                    Local environment (not committed)
-├── .env.example            Template for .env
-├── .gitignore              Git ignore rules
-└── README.md               This file
-```
-
-## What's NOT in Stage 0
-
-These belong to later stages:
-
-- ❌ User registration or login
-- ❌ JWT authentication or refresh tokens
-- ❌ User profile CRUD
-- ❌ Calorie and macronutrient calculations
-- ❌ Food database schema
-- ❌ Meal logging features
-- ❌ Gemini AI integration
-- ❌ Grocery recommendations
-- ❌ Payment features
-- ❌ Production deployment
-
-## Next Steps
-
-After verifying this foundation works:
-
-1. Review the outputs and test results below
-2. Confirm all health endpoints are reachable
-3. Check that TypeScript compiles without errors
-4. Plan Stage 1 features (likely: user auth and profile setup)
-
-## Support & Questions
-
-Refer to `docs/README.md` for architecture details and design rationale. For build or configuration issues, check the troubleshooting section above or review the specific service logs.
+- Recommendations are deterministic. No LLM or trained model generates them.
+- Standalone Food Search may be difficult to reach. Use the meal plan's add-food flow for a demo.
+- Shopping comparisons require linked foods and compatible units. Regenerate the list after plan or stock changes.
+- PostgreSQL integration, comprehensive security review and standalone release build verification remain open. The MVP is suitable for a local demonstration and has no production sign-off.

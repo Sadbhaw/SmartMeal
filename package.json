@@ -1,7 +1,7 @@
 {
   "name": "smartmeal",
   "version": "0.1.0",
-  "description": "AI-powered personalized meal planning application",
+  "description": "Personalized nutrition, meal planning and smart grocery management application.",
   "private": true,
   "workspaces": [
     "apps/*",
