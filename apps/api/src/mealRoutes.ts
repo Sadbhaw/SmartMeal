@@ -31,6 +31,16 @@ const isRealCalendarDate = (value: string): boolean => {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 };
 
+function validEntry(body: CreateMealEntryBody | undefined): body is CreateMealEntryBody {
+  return !!body && [body.food_id, body.meal_type_id].every(id =>
+    Number.isInteger(id) && id > 0 && id <= 2147483647) &&
+    Number.isFinite(body.quantity_value) && body.quantity_value >= 0.005 && body.quantity_value <= 99999999.99 &&
+    typeof body.quantity_unit === "string" && !!body.quantity_unit.trim() && body.quantity_unit.length <= 50 &&
+    typeof body.logged_date === "string" && isRealCalendarDate(body.logged_date) &&
+    (body.logged_time == null || (typeof body.logged_time === "string" &&
+      /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?$/.test(body.logged_time)));
+}
+
 export const mealRoutes = (fastify: FastifyInstance, pool: Pool) => {
   const mealService = new MealService(pool);
 
@@ -69,25 +79,10 @@ export const mealRoutes = (fastify: FastifyInstance, pool: Pool) => {
         return;
       }
 
-      const body = request.body as unknown as CreateMealEntryBody;
-      const { food_id, meal_type_id, quantity_value, quantity_unit, logged_date, logged_time } = body;
-
-      // Validation
-      if (!food_id || !meal_type_id || !quantity_value || !quantity_unit || !logged_date) {
-        reply.code(400).send({
-          status: "error",
-          message: "Missing required fields",
-        });
-        return;
+      if (!validEntry(request.body)) {
+        return reply.code(400).send({ status: "error", message: "Invalid meal entry" });
       }
-
-      if (quantity_value <= 0) {
-        reply.code(400).send({
-          status: "error",
-          message: "Quantity must be greater than 0",
-        });
-        return;
-      }
+      const { food_id, meal_type_id, quantity_value, quantity_unit, logged_date, logged_time } = request.body;
 
       try {
         const entry = await mealService.createMealEntry(
@@ -106,12 +101,12 @@ export const mealRoutes = (fastify: FastifyInstance, pool: Pool) => {
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
-        if (message.includes("future")) {
+        if (message === "Cannot log meals for future dates") {
           reply.code(400).send({
             status: "error",
             message,
           });
-        } else if (message.includes("not found")) {
+        } else if (message === "Meal entry not found" || message === "Food not found") {
           reply.code(404).send({
             status: "error",
             message,
@@ -120,7 +115,6 @@ export const mealRoutes = (fastify: FastifyInstance, pool: Pool) => {
           reply.code(500).send({
             status: "error",
             message: "Failed to create meal entry",
-            details: message,
           });
         }
       }
@@ -144,10 +138,10 @@ export const mealRoutes = (fastify: FastifyInstance, pool: Pool) => {
 
       const date = request.query.date;
 
-      if (!date) {
+      if (typeof date !== "string" || !isRealCalendarDate(date)) {
         reply.code(400).send({
           status: "error",
-          message: "date query parameter is required",
+          message: "A valid date is required",
         });
         return;
       }
@@ -228,9 +222,9 @@ export const mealRoutes = (fastify: FastifyInstance, pool: Pool) => {
         return;
       }
 
-      const entryId = parseInt(request.params.id, 10);
+      const entryId = Number(request.params.id);
 
-      if (isNaN(entryId)) {
+      if (!/^[1-9]\d*$/.test(request.params.id) || entryId > 2147483647) {
         reply.code(400).send({
           status: "error",
           message: "Invalid entry ID",
@@ -277,9 +271,9 @@ export const mealRoutes = (fastify: FastifyInstance, pool: Pool) => {
         return;
       }
 
-      const entryId = parseInt(request.params.id, 10);
+      const entryId = Number(request.params.id);
 
-      if (isNaN(entryId)) {
+      if (!/^[1-9]\d*$/.test(request.params.id) || entryId > 2147483647) {
         reply.code(400).send({
           status: "error",
           message: "Invalid entry ID",
@@ -287,24 +281,10 @@ export const mealRoutes = (fastify: FastifyInstance, pool: Pool) => {
         return;
       }
 
-      const body = request.body as unknown as UpdateMealEntryBody;
-      const { food_id, meal_type_id, quantity_value, quantity_unit, logged_date, logged_time } = body;
-
-      if (!food_id || !meal_type_id || !quantity_value || !quantity_unit || !logged_date) {
-        reply.code(400).send({
-          status: "error",
-          message: "Missing required fields",
-        });
-        return;
+      if (!validEntry(request.body)) {
+        return reply.code(400).send({ status: "error", message: "Invalid meal entry" });
       }
-
-      if (quantity_value <= 0) {
-        reply.code(400).send({
-          status: "error",
-          message: "Quantity must be greater than 0",
-        });
-        return;
-      }
+      const { food_id, meal_type_id, quantity_value, quantity_unit, logged_date, logged_time } = request.body;
 
       try {
         const entry = await mealService.updateMealEntry(
@@ -324,12 +304,12 @@ export const mealRoutes = (fastify: FastifyInstance, pool: Pool) => {
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
-        if (message.includes("not found")) {
+        if (message === "Meal entry not found" || message === "Food not found") {
           reply.code(404).send({
             status: "error",
             message,
           });
-        } else if (message.includes("future")) {
+        } else if (message === "Cannot log meals for future dates") {
           reply.code(400).send({
             status: "error",
             message,
@@ -338,7 +318,6 @@ export const mealRoutes = (fastify: FastifyInstance, pool: Pool) => {
           reply.code(500).send({
             status: "error",
             message: "Failed to update meal entry",
-            details: message,
           });
         }
       }
@@ -360,9 +339,9 @@ export const mealRoutes = (fastify: FastifyInstance, pool: Pool) => {
         return;
       }
 
-      const entryId = parseInt(request.params.id, 10);
+      const entryId = Number(request.params.id);
 
-      if (isNaN(entryId)) {
+      if (!/^[1-9]\d*$/.test(request.params.id) || entryId > 2147483647) {
         reply.code(400).send({
           status: "error",
           message: "Invalid entry ID",
@@ -379,7 +358,7 @@ export const mealRoutes = (fastify: FastifyInstance, pool: Pool) => {
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
-        if (message.includes("not found")) {
+        if (message === "Meal entry not found" || message === "Food not found") {
           reply.code(404).send({
             status: "error",
             message,
@@ -388,7 +367,6 @@ export const mealRoutes = (fastify: FastifyInstance, pool: Pool) => {
           reply.code(500).send({
             status: "error",
             message: "Failed to delete meal entry",
-            details: message,
           });
         }
       }

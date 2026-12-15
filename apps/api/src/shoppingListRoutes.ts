@@ -343,7 +343,7 @@ export const shoppingListRoutes = (fastify: FastifyInstance, pool: Pool) => {
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
-        if (message.includes("not found")) {
+        if (message === "Shopping list item not found") {
           reply.code(404).send({
             status: "error",
             message,
@@ -352,7 +352,6 @@ export const shoppingListRoutes = (fastify: FastifyInstance, pool: Pool) => {
           reply.code(500).send({
             status: "error",
             message: "Failed to update shopping list item",
-            details: message,
           });
         }
       }
@@ -393,7 +392,7 @@ export const shoppingListRoutes = (fastify: FastifyInstance, pool: Pool) => {
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
-        if (message.includes("not found")) {
+        if (message === "Shopping list item not found") {
           reply.code(404).send({
             status: "error",
             message,
@@ -402,7 +401,6 @@ export const shoppingListRoutes = (fastify: FastifyInstance, pool: Pool) => {
           reply.code(500).send({
             status: "error",
             message: "Failed to delete shopping list item",
-            details: message,
           });
         }
       }

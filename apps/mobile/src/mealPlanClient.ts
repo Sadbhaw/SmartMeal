@@ -1,8 +1,6 @@
 import { authClient } from "./authClient";
 import { normalizeMealPlanResponse } from "./mealPlanResponse";
 
-const API_URL = process.env.EXPO_PUBLIC_API_URL || "http://localhost:3000";
-
 /** Meal categories allowed on a planned item (matches backend MEAL_TYPES). */
 export const MEAL_PLAN_CATEGORIES = [
   "breakfast",
@@ -68,16 +66,8 @@ export interface UpdatePlannedItemInput {
 
 class MealPlanClient {
   async getMealPlan(date: string): Promise<MealPlan> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/meal-plan/${date}`, {
+    const response = await authClient.send(`/api/meal-plan/${date}`, {
       method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
     });
 
     if (!response.ok) {
@@ -92,16 +82,10 @@ class MealPlanClient {
     date: string,
     input: AddPlannedItemInput
   ): Promise<MealPlan> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/meal-plan/${date}/items`, {
+    const response = await authClient.send(`/api/meal-plan/${date}/items`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
         food_id: input.food_id,
@@ -124,18 +108,11 @@ class MealPlanClient {
     itemId: number,
     input: UpdatePlannedItemInput
   ): Promise<MealPlan> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(
-      `${API_URL}/api/meal-plan/${date}/items/${itemId}`,
+    const response = await authClient.send(`/api/meal-plan/${date}/items/${itemId}`,
       {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           food_id: input.food_id,
@@ -155,18 +132,9 @@ class MealPlanClient {
   }
 
   async removePlannedItem(date: string, itemId: number): Promise<MealPlan> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(
-      `${API_URL}/api/meal-plan/${date}/items/${itemId}`,
+    const response = await authClient.send(`/api/meal-plan/${date}/items/${itemId}`,
       {
         method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
       }
     );
 

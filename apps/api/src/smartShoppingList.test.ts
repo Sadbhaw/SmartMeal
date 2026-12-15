@@ -421,3 +421,27 @@ test("purchase endpoint rejects cross-user and invalid-quantity requests", async
   });
   assert.equal(invalid.statusCode, 400);
 });
+
+test("a failed purchase receipt rolls back the stock change", async () => {
+  const user = await createUser();
+  const food = (await pool.query("SELECT id FROM foods WHERE serving_unit='g' ORDER BY id LIMIT 1")).rows[0];
+  const date = "2099-11-12";
+  await new MealPlanService(pool).addPlannedFood(user.userId, date, food.id, "lunch", 1);
+  const generated = await app.inject({ method: "POST", url: "/api/shopping-list/generations",
+    headers: auth(user.token), payload: { plan_date: date } });
+  const id = generated.json().data.items[0].id;
+  await pool.query(`CREATE FUNCTION test_receipt_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'simulated receipt failure'; END $$;
+    CREATE TRIGGER test_receipt_failure BEFORE INSERT ON shopping_list_purchases
+    FOR EACH ROW EXECUTE FUNCTION test_receipt_failure()`);
+  try {
+    const result = await app.inject({ method: "POST", url: `/api/shopping-list/${id}/purchase`,
+      headers: auth(user.token), payload: { received_quantity: 2, unit: "g" } });
+    assert.equal(result.statusCode, 500);
+    assert.ok(!result.body.includes("simulated receipt failure"));
+    assert.equal((await pool.query("SELECT id FROM grocery_items WHERE user_id=$1", [user.userId])).rowCount, 0);
+    assert.equal((await pool.query("SELECT id FROM shopping_list_purchases WHERE shopping_list_item_id=$1", [id])).rowCount, 0);
+  } finally {
+    await pool.query("DROP TRIGGER test_receipt_failure ON shopping_list_purchases; DROP FUNCTION test_receipt_failure()");
+  }
+});

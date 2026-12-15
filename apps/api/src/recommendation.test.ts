@@ -18,7 +18,7 @@ let userB: { id: number; token: string };
 const emailA = `rec-a-${Date.now()}@test.com`;
 const emailB = `rec-b-${Date.now()}@test.com`;
 const password = "Test123!";
-const DATE = "2026-01-15";
+let DATE: string;
 const testFoodIds: number[] = [];
 
 const createProfile = async (userId: number) => {
@@ -93,6 +93,11 @@ before(async () => {
 
   await createProfile(userA.id);
   await createProfile(userB.id);
+  // Use a date covered by both freshly created effective target histories.
+  DATE = (await pool.query(
+    "SELECT (max(effective_at) AT TIME ZONE 'UTC')::date::text AS day FROM nutrition_target_snapshots WHERE user_id IN ($1,$2)",
+    [userA.id, userB.id]
+  )).rows[0].day;
 });
 
 after(async () => {

@@ -2,7 +2,16 @@ import jwt, { Secret } from "jsonwebtoken";
 import { hash, verify } from "argon2";
 import crypto from "crypto";
 
-const JWT_SECRET: Secret = process.env.JWT_SECRET || "dev-secret-key-change-in-production";
+export function signingKey(env: NodeJS.ProcessEnv): Secret {
+  const key = env.JWT_SECRET;
+  if (env.NODE_ENV === "production" && (!key || key.trim().length < 32 ||
+      new Set(key).size < 8 || /placeholder|change[-_ ]?me|replace|example|dev-secret|your[-_ ]/i.test(key))) {
+    throw new Error("Configure a strong, private JWT signing key before production startup");
+  }
+  // Without explicit configuration, local access tokens last only for this process.
+  return key || crypto.randomBytes(32);
+}
+const JWT_SECRET = signingKey(process.env);
 const JWT_EXPIRE = process.env.JWT_EXPIRE || "15m";
 const REFRESH_TOKEN_EXPIRE = process.env.REFRESH_TOKEN_EXPIRE || "30d";
 
@@ -37,13 +46,19 @@ export const createAccessToken = (userId: number): string => {
       jti: crypto.randomUUID(),
     },
     JWT_SECRET,
-    { expiresIn: JWT_EXPIRE as any }
+    { algorithm: "HS256", expiresIn: parseDuration(JWT_EXPIRE) / 1000 }
   );
 };
 
 export const verifyAccessToken = (token: string): { sub: string; type: string } => {
   try {
-    return jwt.verify(token, JWT_SECRET) as { sub: string; type: string };
+    const claims = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] });
+    if (typeof claims === "string" || claims.type !== "access" ||
+        typeof claims.sub !== "string" || !/^[1-9]\d*$/.test(claims.sub) ||
+        Number(claims.sub) > 2147483647 || !Number.isInteger(claims.exp)) {
+      throw new Error("Invalid claims");
+    }
+    return { sub: claims.sub, type: claims.type };
   } catch (err) {
     throw new Error("Invalid or expired access token");
   }

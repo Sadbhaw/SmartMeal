@@ -94,3 +94,66 @@ test("normalizes network failures and backend error envelopes without losing cod
   const failed = setup(async () => response(409, { success: false, error: "Conflict", code: "nutrition_setup_required" })).client;
   await assert.rejects(failed.request("/recommendations"), (error: unknown) => error instanceof ApiRequestError && error.status === 409 && error.message === "Conflict" && error.code === "nutrition_setup_required");
 });
+
+test("a restored session refreshes from persisted credentials and sign-out clears both values", async () => {
+  const { client, storage, getTokens } = setup(async () => response(200, {}));
+  await client.replaceSession({ access_token: "before", refresh_token: "previous" });
+  const restored = createAuthenticatedRequester({ storage, baseUrl: "http://test", fetcher: async (url, init) => {
+    if (url.endsWith("/refresh")) {
+      assert.equal(JSON.parse(String(init?.body)).refresh_token, "previous");
+      return response(200, { access_token: "renewed", refresh_token: "rotated" });
+    }
+    return new Headers(init?.headers).get("Authorization") === "Bearer renewed"
+      ? response(200, { id: 1 }) : response(401, {});
+  }});
+  assert.deepEqual(await restored.request("/api/auth/me"), { id: 1 });
+  assert.equal(getTokens()?.refresh_token, "rotated");
+  await restored.signOut();
+  assert.equal(getTokens(), null);
+  await assert.rejects(restored.request("/api/auth/me"), { code: "unauthorized" });
+});
+
+test("late refresh success or failure cannot replace or clear a different account", async () => {
+  for (const status of [200, 401]) {
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const ready = new Promise<void>(resolve => { started = resolve; });
+    let expired = 0;
+    const { client, getTokens } = setup(async url => {
+      if (!url.endsWith("/refresh")) return response(401, {});
+      started();
+      await gate;
+      return response(status, { access_token: "stale", refresh_token: "stale" });
+    }, () => expired++);
+    const pending = client.request("/private");
+    await ready;
+    await client.signOut();
+    const next = { access_token: "second", refresh_token: "different" };
+    await client.replaceSession(next);
+    release();
+    await assert.rejects(pending, { code: "session_changed" });
+    assert.deepEqual(getTokens(), next);
+    assert.equal(expired, 0);
+  }
+});
+
+test("late responses are discarded and a previous account's write is never retried as the new user", async () => {
+  for (const status of [200, 401]) {
+    let finish!: (value: ResponseLike) => void;
+    let started!: () => void;
+    const sent = new Promise<void>(resolve => { started = resolve; });
+    let calls = 0;
+    const { client } = setup(async () => {
+      calls++;
+      started();
+      return new Promise<ResponseLike>(resolve => { finish = resolve; });
+    });
+    const pending = client.request("/private", { method: "POST" });
+    await sent;
+    await client.replaceSession({ access_token: "second", refresh_token: "different" });
+    finish(response(status, { data: "previous user" }));
+    await assert.rejects(pending, { code: "session_changed" });
+    assert.equal(calls, 1);
+  }
+});

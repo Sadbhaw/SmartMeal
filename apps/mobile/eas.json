@@ -1,0 +1,13 @@
+{
+  "cli": { "appVersionSource": "local" },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "env": {
+        "SMARTMEAL_DEMO_HTTP": "1",
+        "EXPO_PUBLIC_API_URL": "http://192.168.29.6:3000"
+      },
+      "android": { "buildType": "apk" }
+    }
+  }
+}

@@ -1,7 +1,5 @@
 import { authClient } from "./authClient";
 
-const API_URL = process.env.EXPO_PUBLIC_API_URL || "http://localhost:3000";
-
 export interface InventoryItem {
   id: number;
   user_id: number;
@@ -29,16 +27,8 @@ export interface InventoryItemInput {
 
 class GroceryClient {
   async getInventory(): Promise<InventoryItem[]> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/grocery/inventory`, {
+    const response = await authClient.send(`/api/grocery/inventory`, {
       method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
     });
 
     if (!response.ok) {
@@ -54,16 +44,10 @@ class GroceryClient {
   }
 
   async createInventoryItem(input: InventoryItemInput): Promise<InventoryItem> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/grocery/inventory`, {
+    const response = await authClient.send(`/api/grocery/inventory`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
         name: input.name,
@@ -85,16 +69,10 @@ class GroceryClient {
   }
 
   async updateInventoryItem(id: number, input: InventoryItemInput): Promise<InventoryItem> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/grocery/inventory/${id}`, {
+    const response = await authClient.send(`/api/grocery/inventory/${id}`, {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
         name: input.name,
@@ -116,16 +94,8 @@ class GroceryClient {
   }
 
   async deleteInventoryItem(id: number): Promise<void> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/grocery/inventory/${id}`, {
+    const response = await authClient.send(`/api/grocery/inventory/${id}`, {
       method: "DELETE",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
     });
 
     if (!response.ok) {

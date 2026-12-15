@@ -220,7 +220,7 @@ export class MealService {
         fat_g = $11,
         fiber_g = $12,
         updated_at = CURRENT_TIMESTAMP
-       WHERE id = $1
+       WHERE id = $1 AND user_id = $13
        RETURNING *`,
       [
         entryId,
@@ -235,9 +235,11 @@ export class MealService {
         carbs,
         fat,
         fiber,
+        userId,
       ]
     );
 
+    if (!result.rowCount) throw new Error("Meal entry not found");
     return result.rows[0];
   }
 

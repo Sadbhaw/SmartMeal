@@ -39,9 +39,17 @@ const pool = new Pool({
 });
 
 const fastify = Fastify({
+  disableRequestLogging: true,
   logger: {
+    redact: ["req.headers.authorization", "req.body", "res.headers"],
     level: "info",
   },
+});
+
+fastify.setErrorHandler((error, _request, reply) => {
+  const code = error instanceof Error && "statusCode" in error ? Number(error.statusCode) : 500;
+  const status = Number.isInteger(code) && code >= 400 && code < 500 ? code : 500;
+  reply.code(status).send({ status: "error", message: status === 500 ? "Internal server error" : "Invalid request" });
 });
 
 fastify.register(cors, {
@@ -58,21 +66,18 @@ fastify.get<{ Reply: { status: string; timestamp: string } }>("/health", async (
 
 fastify.get<{ Reply: { status: string; database: string; timestamp: string } }>("/health/ready", async (request, reply) => {
   try {
-    const client = await pool.connect();
-    const result = await client.query("SELECT NOW()");
-    client.release();
+    await pool.query("SELECT 1");
 
     return {
       status: "ok",
       database: "connected",
       timestamp: new Date().toISOString(),
     };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Unknown error";
+  } catch {
     reply.code(503);
     return {
       status: "unavailable",
-      database: message,
+      database: "unavailable",
       timestamp: new Date().toISOString(),
     };
   }
@@ -108,7 +113,7 @@ const start = async () => {
     await fastify.listen({ host: HOST, port: PORT });
     console.log(`✓ API running at http://${HOST}:${PORT}`);
   } catch (err) {
-    fastify.log.error(err);
+    fastify.log.error("API startup failed. Check configuration and migration state.");
     process.exit(1);
   }
 };

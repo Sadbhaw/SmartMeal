@@ -2,8 +2,6 @@ import { authClient } from "./authClient";
 import { filterDisplayableRecommendations } from "./recommendationData";
 import { ApiRequestError } from "./authenticatedRequest";
 
-const API_URL = process.env.EXPO_PUBLIC_API_URL || "http://localhost:3000";
-
 export interface RemainingNutrition {
   calories: number;
   protein_g: number;
@@ -53,16 +51,10 @@ export interface RecommendationsResponse {
 
 class RecommendationClient {
   async getRecommendations(date: string): Promise<RecommendationsResponse> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("Not authenticated");
-    }
-
-    const response = await fetch(`${API_URL}/api/recommendations?date=${date}`, {
+    const response = await authClient.send(`/api/recommendations?date=${date}`, {
       method: "GET",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
       },
     });
 

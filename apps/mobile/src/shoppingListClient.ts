@@ -1,7 +1,5 @@
 import { authClient } from "./authClient";
 
-const API_URL = process.env.EXPO_PUBLIC_API_URL || "http://localhost:3000";
-
 export interface ShoppingListItem {
   id: number;
   user_id: number;
@@ -85,16 +83,8 @@ class ShoppingListClient {
   }
 
   async getItems(): Promise<ShoppingListItem[]> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/shopping-list`, {
+    const response = await authClient.send(`/api/shopping-list`, {
       method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
     });
 
     if (!response.ok) {
@@ -106,11 +96,9 @@ class ShoppingListClient {
   }
 
   async preview(planDate: string): Promise<ShoppingPreview> {
-    const token = await authClient.getAccessToken();
-    if (!token) throw new Error("No access token available");
-    const response = await fetch(`${API_URL}/api/shopping-list/preview`, {
+    const response = await authClient.send(`/api/shopping-list/preview`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ plan_date: planDate }),
     });
     const data = await response.json();
@@ -119,11 +107,9 @@ class ShoppingListClient {
   }
 
   async generate(planDate: string): Promise<ShoppingListGeneration> {
-    const token = await authClient.getAccessToken();
-    if (!token) throw new Error("No access token available");
-    const response = await fetch(`${API_URL}/api/shopping-list/generations`, {
+    const response = await authClient.send(`/api/shopping-list/generations`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ plan_date: planDate }),
     });
     const data = await response.json();
@@ -132,11 +118,9 @@ class ShoppingListClient {
   }
 
   async purchase(id: number, receivedQuantity: number, unit: string): Promise<ShoppingPurchaseResult> {
-    const token = await authClient.getAccessToken();
-    if (!token) throw new Error("No access token available");
-    const response = await fetch(`${API_URL}/api/shopping-list/${id}/purchase`, {
+    const response = await authClient.send(`/api/shopping-list/${id}/purchase`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ received_quantity: receivedQuantity, unit }),
     });
     const data = await response.json();
@@ -148,16 +132,10 @@ class ShoppingListClient {
   }
 
   async createItem(input: ShoppingListItemInput): Promise<ShoppingListItem> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/shopping-list`, {
+    const response = await authClient.send(`/api/shopping-list`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
         name: input.name,
@@ -177,16 +155,10 @@ class ShoppingListClient {
   }
 
   async updateItem(id: number, input: ShoppingListItemInput): Promise<ShoppingListItem> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/shopping-list/${id}`, {
+    const response = await authClient.send(`/api/shopping-list/${id}`, {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
         name: input.name,
@@ -206,16 +178,8 @@ class ShoppingListClient {
   }
 
   async deleteItem(id: number): Promise<void> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/shopping-list/${id}`, {
+    const response = await authClient.send(`/api/shopping-list/${id}`, {
       method: "DELETE",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
     });
 
     if (!response.ok) {

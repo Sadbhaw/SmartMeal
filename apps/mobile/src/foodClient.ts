@@ -2,24 +2,14 @@ import { authClient } from "./authClient";
 import { createFoodSearchClient } from "./foodSearchClientCore";
 export type { Food, FoodCategory, SearchResult } from "./foodSearchClientCore";
 
-const API_URL = process.env.EXPO_PUBLIC_API_URL || "http://localhost:3000";
-
 import type { Food, FoodCategory, SearchResult } from "./foodSearchClientCore";
 
 const sharedFoodSearch = createFoodSearchClient(authClient);
 
 class FoodClient {
   async getCategories(): Promise<FoodCategory[]> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/foods/categories`, {
+    const response = await authClient.send(`/api/foods/categories`, {
       method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
     });
 
     if (!response.ok) {
@@ -39,20 +29,12 @@ class FoodClient {
   }
 
   async getFoodsByCategory(categoryId: number, limit: number = 50, offset: number = 0): Promise<SearchResult & { category: FoodCategory }> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
     const params = new URLSearchParams();
     params.append("limit", limit.toString());
     params.append("offset", offset.toString());
 
-    const response = await fetch(`${API_URL}/api/foods/category/${categoryId}?${params}`, {
+    const response = await authClient.send(`/api/foods/category/${categoryId}?${params}`, {
       method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
     });
 
     if (!response.ok) {

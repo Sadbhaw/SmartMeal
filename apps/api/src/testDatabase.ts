@@ -79,7 +79,7 @@ export async function connectTestDatabase(
       server_port: number | null;
       marker: string | null;
     }>(`SELECT current_database() AS database_name,
-               inet_server_addr()::text AS server_address,
+               host(inet_server_addr()) AS server_address,
                inet_server_port() AS server_port,
                shobj_description(d.oid, 'pg_database') AS marker
         FROM pg_database d

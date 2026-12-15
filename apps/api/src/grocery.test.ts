@@ -38,12 +38,17 @@ const createItem = async (
   return result.rows[0].id;
 };
 
+// Each fixture account represents a separate client, with stable rate-limit identity.
+const clients = new Map<string, string>();
 const authenticate = async (fastify: FastifyInstance, email: string, password: string): Promise<string> => {
+  if (!clients.has(email)) clients.set(email, "192.0.2." + (clients.size + 1));
   const response = await fastify.inject({
+    remoteAddress: clients.get(email),
     method: "POST",
     url: "/api/auth/login",
     payload: { email, password },
   });
+  assert.equal(response.statusCode, 200);
   const body = JSON.parse(response.body);
   return body.access_token;
 };
@@ -609,4 +614,3 @@ test("users cannot access another user's grocery items", async () => {
   });
   assert.strictEqual(stillExists.statusCode, 200);
 });
-

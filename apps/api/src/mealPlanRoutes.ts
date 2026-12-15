@@ -139,7 +139,7 @@ export const registerMealPlanRoutes = (fastify: FastifyInstance, pool: Pool) => 
         reply.code(201).send({ status: "success", data: plan });
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
-        if (message.includes("not found")) {
+        if (message === "Meal plan item not found" || message === "Food not found") {
           reply.code(404).send({ status: "error", message });
         } else {
           reply.code(500).send({
@@ -222,7 +222,7 @@ export const registerMealPlanRoutes = (fastify: FastifyInstance, pool: Pool) => 
         reply.code(200).send({ status: "success", data: plan });
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
-        if (message.includes("not found")) {
+        if (message === "Meal plan item not found" || message === "Food not found") {
           reply.code(404).send({ status: "error", message });
         } else {
           reply.code(500).send({
@@ -274,7 +274,7 @@ export const registerMealPlanRoutes = (fastify: FastifyInstance, pool: Pool) => 
         reply.code(200).send({ status: "success", data: plan });
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
-        if (message.includes("not found")) {
+        if (message === "Meal plan item not found" || message === "Food not found") {
           reply.code(404).send({ status: "error", message });
         } else {
           reply.code(500).send({

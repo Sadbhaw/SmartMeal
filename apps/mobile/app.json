@@ -2,7 +2,7 @@
   "expo": {
     "name": "SmartMeal",
     "slug": "smartmeal",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "assetBundlePatterns": [
@@ -12,13 +12,23 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.sadbhaw.smartmeal",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#ffffff"
       }
     },
     "plugins": [
       "expo-status-bar",
-      "@react-native-community/datetimepicker"
-    ]
+      "@react-native-community/datetimepicker",
+      "expo-secure-store",
+      "./withDemoNetwork"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "6acdfd71-ea25-4db5-ac1d-2f8d5d57a891"
+      }
+    },
+    "owner": "tashuk"
   }
 }

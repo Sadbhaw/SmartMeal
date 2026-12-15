@@ -264,7 +264,7 @@ export const groceryRoutes = (fastify: FastifyInstance, pool: Pool) => {
         const message = err instanceof Error ? err.message : "Unknown error";
         if (err instanceof GroceryValidationError) {
           reply.code(400).send({ status: "error", message });
-        } else if (message.includes("not found")) {
+        } else if (message === "Grocery item not found") {
           reply.code(404).send({
             status: "error",
             message,
@@ -273,7 +273,6 @@ export const groceryRoutes = (fastify: FastifyInstance, pool: Pool) => {
           reply.code(500).send({
             status: "error",
             message: "Failed to update grocery item",
-            details: message,
           });
         }
       }
@@ -314,7 +313,7 @@ export const groceryRoutes = (fastify: FastifyInstance, pool: Pool) => {
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : "Unknown error";
-        if (message.includes("not found")) {
+        if (message === "Grocery item not found") {
           reply.code(404).send({
             status: "error",
             message,
@@ -323,11 +322,9 @@ export const groceryRoutes = (fastify: FastifyInstance, pool: Pool) => {
           reply.code(500).send({
             status: "error",
             message: "Failed to delete grocery item",
-            details: message,
           });
         }
       }
     }
   );
 };
-

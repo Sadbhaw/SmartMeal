@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useRef } from "react";
 import { authClient } from "./authClient";
 
 interface AuthContextType {
@@ -18,56 +18,70 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState(true);
   const [userEmail, setUserEmail] = useState<string | null>(null);
 
+  const attempt = useRef(0);
+
   useEffect(() => {
     checkAuth();
-    return authClient.subscribeSessionExpired(() => {
+    const unsubscribe = authClient.subscribeSessionExpired(() => {
+      attempt.current++;
+      setIsLoading(false);
       setUserEmail(null);
       setIsAuthenticated(false);
     });
+    return () => { attempt.current++; unsubscribe(); };
   }, []);
 
   const checkAuth = async () => {
+    const id = ++attempt.current;
     try {
       const tokens = await authClient.getStoredTokens();
+      if (id !== attempt.current) return;
       if (tokens) {
         const user = await authClient.getCurrentUser();
+        if (id !== attempt.current) return;
         setUserEmail(user.email);
         setIsAuthenticated(true);
       } else {
         setIsAuthenticated(false);
       }
-    } catch (error) {
+    } catch {
+      if (id !== attempt.current) return;
+      setUserEmail(null);
       setIsAuthenticated(false);
       await authClient.clearTokens();
     } finally {
-      setIsLoading(false);
+      if (id === attempt.current) setIsLoading(false);
     }
   };
 
-  const register = async (email: string, password: string) => {
-    const tokens = await authClient.register(email, password);
-    await authClient.storeTokens(tokens);
-    const user = await authClient.getCurrentUser();
-    setUserEmail(user.email);
-    setIsAuthenticated(true);
+  const authenticate = async (method: "login" | "register", email: string, password: string) => {
+    const id = ++attempt.current;
+    const tokens = await authClient[method](email, password);
+    if (id !== attempt.current) return;
+    try {
+      await authClient.storeTokens(tokens);
+      if (id !== attempt.current) return;
+      const user = await authClient.getCurrentUser();
+      if (id !== attempt.current) return;
+      setUserEmail(user.email);
+      setIsAuthenticated(true);
+    } catch (error) {
+      if (id === attempt.current) await authClient.clearTokens();
+      throw error;
+    }
   };
-
-  const login = async (email: string, password: string) => {
-    const tokens = await authClient.login(email, password);
-    await authClient.storeTokens(tokens);
-    const user = await authClient.getCurrentUser();
-    setUserEmail(user.email);
-    setIsAuthenticated(true);
-  };
+  const register = (email: string, password: string) => authenticate("register", email, password);
+  const login = (email: string, password: string) => authenticate("login", email, password);
 
   const logout = async () => {
+    const id = ++attempt.current;
     setIsLoading(true);
+    setUserEmail(null);
+    setIsAuthenticated(false);
     try {
       await authClient.logout();
-      setUserEmail(null);
-      setIsAuthenticated(false);
     } finally {
-      setIsLoading(false);
+      if (id === attempt.current) setIsLoading(false);
     }
   };
 

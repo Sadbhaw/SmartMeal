@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import Fastify from "fastify";
 import type { Response as InjectResponse } from "light-my-request";
+import { authRoutes } from "./authRoutes.js";
+import { hashToken } from "./auth.js";
 import { AuthService } from "./authService.js";
 import { createAccessToken } from "./auth.js";
 import { foodRoutes } from "./foodRoutes.js";
@@ -107,6 +109,21 @@ test("P2 personalization services and routes against isolated PostgreSQL migrati
       assert.equal(active.json().data.filter((item: { status: string; assignment_type: string }) => item.status === "active" && item.assignment_type === "primary").length, 1);
       const snapshotCount = await pool.query("SELECT COUNT(*)::int AS count FROM nutrition_target_snapshots WHERE user_id=$1", [userA]);
       assert.equal(snapshotCount.rows[0].count, 3);
+    });
+
+    await t.test("profile, goal changes and historical snapshots stay within the authenticated account", async () => {
+      const goals = (await request("GET", "/api/profile/goals", tokenA)).json().data;
+      const id = goals[0].id;
+      assert.equal((await request("GET", "/api/profile", tokenB)).statusCode, 404);
+      assert.equal((await request("PUT", "/api/profile", tokenB, { weight_kg: 79 })).statusCode, 404);
+      assert.deepEqual((await request("GET", "/api/profile/targets/history", tokenB)).json().data, []);
+      assert.deepEqual((await request("GET", "/api/profile/goals", tokenB)).json().data, []);
+      assert.equal((await request("PATCH", `/api/profile/goals/${id}/status`, tokenB, {status: "paused"})).statusCode, 404);
+      assert.equal((await request("POST", `/api/profile/goals/${id}/make-primary`, tokenB)).statusCode, 404);
+      assert.deepEqual((await request("GET", "/api/profile/goals", tokenA)).json().data, goals);
+      assert.equal((await request("GET", "/api/profile/targets/history", tokenA)).json().data.length, 3);
+      assert.equal((await request("POST", "/api/meals", tokenA, { food_id: 1, meal_type_id: 1,
+        quantity_unit: "g", quantity_value: "invalid", logged_date: dateDaysAgo(0) })).statusCode, 400);
     });
 
     await t.test("primary goal activation and concurrent profile creation preserve one active goal", async () => {
@@ -261,6 +278,8 @@ test("P2 personalization services and routes against isolated PostgreSQL migrati
       const grantBody = { purpose_code: "personalization", policy_version: "v1", event_type: "granted", source_code: "settings" };
       const grant = await request("POST", "/api/profile/consents/events", tokenA, grantBody, { "idempotency-key": grantKey });
       assert.equal(grant.statusCode, 201);
+      const otherConsents = await request("GET", "/api/profile/consents", tokenB);
+      assert.deepEqual(otherConsents.json().data, absentConsent.json().data);
       const grantReplay = await request("POST", "/api/profile/consents/events", tokenA, grantBody, { "idempotency-key": grantKey });
       assert.equal(grantReplay.statusCode, 200);
       assert.equal(grantReplay.json().data.replayed, true);
@@ -325,6 +344,50 @@ test("P2 personalization services and routes against isolated PostgreSQL migrati
         assert.equal(Number(owned.rows[0].food_id), recommendation.food.id);
       }
     });
+  } finally {
+    await app.close();
+    await pool.end();
+  }
+});
+
+test("session ownership, rotation, replay, expiry and simultaneous refresh on PostgreSQL", async () => {
+  const pool = await connectTestDatabase();
+  const app = Fastify();
+  try {
+    authRoutes(app, new AuthService(pool));
+    const post = (path: string, payload: object, access?: string) => app.inject({
+      method: "POST", url: "/api/auth/" + path, payload,
+      headers: access ? { authorization: "Bearer " + access } : {},
+    });
+    const credentials = { email: randomUUID() + "@example.test", password: randomUUID() };
+    const registration = await post("register", credentials);
+    assert.equal(registration.statusCode, 201);
+    const a = registration.json();
+    assert.ok(!("password" in a) && !("password_hash" in a));
+    const duplicate = { ...credentials, email: credentials.email.toUpperCase() };
+    assert.equal((await post("register", duplicate)).statusCode, 409);
+    assert.equal((await post("login", { ...credentials, password: randomUUID() })).statusCode, 401);
+    const b = (await post("register", { ...credentials, email: randomUUID() + "@example.test" })).json();
+    const refresh = (token: string) => post("refresh", { refresh_token: token });
+    const logout = (access: string, token: string) => post("logout", { refresh_token: token }, access);
+    assert.equal((await logout(a.access_token, b.refresh_token)).statusCode, 200);
+    const rotated = await refresh(b.refresh_token);
+    assert.equal(rotated.statusCode, 200);
+    assert.ok(rotated.json().refresh_token !== b.refresh_token);
+    assert.equal((await refresh(b.refresh_token)).statusCode, 401);
+    assert.equal((await refresh(rotated.json().refresh_token)).statusCode, 401);
+    const pair = await Promise.all([refresh(a.refresh_token), refresh(a.refresh_token)]);
+    assert.deepEqual(pair.map(r => r.statusCode).sort(), [200, 401]);
+    // A second use revokes the family, even when the requests raced.
+    assert.equal((await refresh(pair.find(r => r.statusCode === 200)!.json().refresh_token)).statusCode, 401);
+    const login = await post("login", duplicate);
+    assert.equal(login.statusCode, 200);
+    const session = login.json();
+    assert.equal((await logout(session.access_token, session.refresh_token)).statusCode, 200);
+    assert.equal((await refresh(session.refresh_token)).statusCode, 401);
+    const expired = (await post("login", credentials)).json().refresh_token;
+    await pool.query("UPDATE refresh_tokens SET expires_at = now() - interval '1 minute' WHERE token_hash=$1", [hashToken(expired)]);
+    assert.equal((await refresh(expired)).statusCode, 401);
   } finally {
     await app.close();
     await pool.end();

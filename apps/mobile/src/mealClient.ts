@@ -1,7 +1,5 @@
 import { authClient } from "./authClient";
 
-const API_URL = process.env.EXPO_PUBLIC_API_URL || "http://localhost:3000";
-
 export interface MealType {
   id: number;
   name: string;
@@ -60,16 +58,8 @@ export interface DailyNutritionSummary {
 
 class MealClient {
   async getMealTypes(): Promise<MealType[]> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/meals/types`, {
+    const response = await authClient.send(`/api/meals/types`, {
       method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
     });
 
     if (!response.ok) {
@@ -88,16 +78,10 @@ class MealClient {
     loggedDate: string,
     loggedTime?: string
   ): Promise<MealEntry> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/meals`, {
+    const response = await authClient.send(`/api/meals`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
         food_id: foodId,
@@ -119,16 +103,8 @@ class MealClient {
   }
 
   async getMealsForDate(date: string): Promise<MealEntryWithDetails[]> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/meals?date=${date}`, {
+    const response = await authClient.send(`/api/meals?date=${date}`, {
       method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
     });
 
     if (!response.ok) {
@@ -145,16 +121,8 @@ class MealClient {
   }
 
   async getMealEntryById(entryId: number): Promise<MealEntryWithDetails> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/meals/${entryId}`, {
+    const response = await authClient.send(`/api/meals/${entryId}`, {
       method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
     });
 
     if (!response.ok) {
@@ -177,16 +145,10 @@ class MealClient {
     loggedDate: string,
     loggedTime?: string
   ): Promise<MealEntry> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/meals/${entryId}`, {
+    const response = await authClient.send(`/api/meals/${entryId}`, {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
         food_id: foodId,
@@ -208,16 +170,8 @@ class MealClient {
   }
 
   async deleteMealEntry(entryId: number): Promise<void> {
-    const token = await authClient.getAccessToken();
-    if (!token) {
-      throw new Error("No access token available");
-    }
-
-    const response = await fetch(`${API_URL}/api/meals/${entryId}`, {
+    const response = await authClient.send(`/api/meals/${entryId}`, {
       method: "DELETE",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
     });
 
     if (!response.ok) {

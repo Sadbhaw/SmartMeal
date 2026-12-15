@@ -3,12 +3,7 @@ import { AuthService } from "./authService.js";
 import { createAccessToken, createRefreshToken, hashToken } from "./auth.js";
 import { authMiddleware, AuthenticatedRequest } from "./middleware.js";
 
-interface RegisterBody {
-  email: string;
-  password: string;
-}
-
-interface LoginBody {
+interface Credentials {
   email: string;
   password: string;
 }
@@ -17,173 +12,85 @@ interface RefreshBody {
   refresh_token: string;
 }
 
+function validRefresh(body: unknown): body is RefreshBody {
+  return !!body && typeof body === "object" && Object.keys(body).length === 1 &&
+    "refresh_token" in body && typeof body.refresh_token === "string" && /^[a-f0-9]{64}$/.test(body.refresh_token);
+}
+
 export const authRoutes = (fastify: FastifyInstance, authService: AuthService) => {
-  // Registration endpoint
-  fastify.post<{ Body: RegisterBody }>(
-    "/api/auth/register",
-    async (request: FastifyRequest<{ Body: RegisterBody }>, reply: FastifyReply) => {
-      const { email, password } = request.body;
-
-      // Validation
-      if (!email || !password) {
-        reply.code(400).send({
-          status: "error",
-          message: "Email and password are required",
-        });
-        return;
-      }
-
-      if (password.length < 8) {
-        reply.code(400).send({
-          status: "error",
-          message: "Password must be at least 8 characters",
-        });
-        return;
-      }
-
-      if (!email.includes("@")) {
-        reply.code(400).send({
-          status: "error",
-          message: "Invalid email format",
-        });
-        return;
-      }
-
-      try {
-        const userId = await authService.registerUser(email, password);
-        const refreshToken = createRefreshToken();
-        const refreshTokenHash = hashToken(refreshToken);
-
-        await authService.createRefreshToken(userId, refreshTokenHash);
-
-        const accessToken = createAccessToken(userId);
-
-        reply.code(201).send({
-          status: "success",
-          access_token: accessToken,
-          refresh_token: refreshToken,
-          token_type: "Bearer",
-        });
-      } catch (err) {
-        if (err instanceof Error && err.message === "Email already registered") {
-          reply.code(409).send({
-            status: "error",
-            message: "Email already registered",
-          });
-        } else {
-          reply.code(500).send({
-            status: "error",
-            message: "Registration failed",
-          });
+  // Single-process budget. Keep both per-address state and concurrent Argon2 work bounded.
+  const budgets = new Map<string, { until: number; count: number }>();
+  let hashing = 0;
+  const limited = (limit: number) => ({
+    bodyLimit: 8192,
+    onRequest: async (req: FastifyRequest, reply: FastifyReply) => {
+      reply.header("Cache-Control", "no-store");
+      const key = req.ip + req.routeOptions.url;
+      const now = Date.now();
+      let bucket = budgets.get(key);
+      if (!bucket || now >= bucket.until) {
+        if (budgets.size >= 4096) {
+          for (const [id, entry] of budgets) if (entry.until <= now) budgets.delete(id);
+          if (budgets.size >= 4096) return reply.code(429).send({ message: "Try again later" });
         }
+        bucket = { count: 0, until: now + 60000 };
+        budgets.set(key, bucket);
       }
+      if (++bucket.count > limit) {
+        return reply.header("Retry-After", Math.ceil((bucket.until - now) / 1000))
+          .code(429).send({ status: "error", message: "Try again later" });
+      }
+    },
+  });
+
+  for (const operation of ["register", "login"] as const) {
+    const registering = operation === "register";
+    fastify.post<{ Body: Credentials }>(`/api/auth/${operation}`, limited(registering ? 10 : 20),
+      async (request, reply) => {
+        const body = request.body;
+        if (!body || typeof body.email !== "string" || typeof body.password !== "string" ||
+            Object.keys(body).some(key => key !== "email" && key !== "password") ||
+            body.email.length > 255 || !/^[^\s@]+@[^\s@]+$/.test(body.email.trim()) ||
+            body.password.length < (registering ? 8 : 1) || body.password.length > 1024) {
+          return reply.code(400).send({ status: "error", message: "Invalid email or password format" });
+        }
+        if (hashing >= 4) return reply.code(429).send({ status: "error", message: "Try again later" });
+        hashing++;
+        try {
+          const userId = registering
+            ? await authService.registerUser(body.email.trim(), body.password)
+            : await authService.verifyLoginCredentials(body.email.trim(), body.password);
+          const refresh = createRefreshToken();
+          const access = createAccessToken(userId);
+          await authService.createRefreshToken(userId, hashToken(refresh));
+          return reply.code(registering ? 201 : 200).send({
+            status: "success", access_token: access, refresh_token: refresh, token_type: "Bearer",
+          });
+        } catch (err) {
+          if (err instanceof Error && err.message === "Email already registered") {
+            return reply.code(409).send({ status: "error", message: "Registration unavailable" });
+          }
+          if (err instanceof Error && err.message === "Invalid email or password") {
+            return reply.code(401).send({ status: "error", message: "Invalid email or password" });
+          }
+          return reply.code(500).send({ status: "error", message: "Authentication failed" });
+        } finally {
+          hashing--;
+        }
+      });
+  }
+
+  fastify.post("/api/auth/refresh", limited(60), async (request, reply) => {
+    if (!validRefresh(request.body)) {
+      return reply.code(400).send({ status: "error", message: "Invalid refresh request" });
     }
-  );
-
-  // Login endpoint
-  fastify.post<{ Body: LoginBody }>(
-    "/api/auth/login",
-    async (request: FastifyRequest<{ Body: LoginBody }>, reply: FastifyReply) => {
-      const { email, password } = request.body;
-
-      if (!email || !password) {
-        reply.code(400).send({
-          status: "error",
-          message: "Email and password are required",
-        });
-        return;
-      }
-
-      try {
-        const userId = await authService.verifyLoginCredentials(email, password);
-        const refreshToken = createRefreshToken();
-        const refreshTokenHash = hashToken(refreshToken);
-
-        await authService.createRefreshToken(userId, refreshTokenHash);
-        const accessToken = createAccessToken(userId);
-
-        reply.code(200).send({
-          status: "success",
-          access_token: accessToken,
-          refresh_token: refreshToken,
-          token_type: "Bearer",
-        });
-      } catch (err) {
-        reply.code(401).send({
-          status: "error",
-          message: "Invalid email or password",
-        });
-      }
-    }
-  );
-
-  // Refresh token endpoint
-  fastify.post<{ Body: RefreshBody }>(
-    "/api/auth/refresh",
-    async (request: FastifyRequest<{ Body: RefreshBody }>, reply: FastifyReply) => {
-      const { refresh_token } = request.body;
-
-      if (!refresh_token) {
-        reply.code(400).send({
-          status: "error",
-          message: "Refresh token is required",
-        });
-        return;
-      }
-
-      try {
-        const refreshTokenHash = hashToken(refresh_token);
-        const tokenRecord = await authService.getRefreshToken(refreshTokenHash);
-
-        if (!tokenRecord) {
-          reply.code(401).send({
-            status: "error",
-            message: "Invalid refresh token",
-          });
-          return;
-        }
-
-        if (tokenRecord.revoked_at) {
-          // Token was revoked, likely due to reuse detection
-          await authService.revokeTokenFamily(tokenRecord.family_id);
-          reply.code(401).send({
-            status: "error",
-            message: "Refresh token has been revoked",
-          });
-          return;
-        }
-
-        if (new Date(tokenRecord.expires_at) < new Date()) {
-          reply.code(401).send({
-            status: "error",
-            message: "Refresh token has expired",
-          });
-          return;
-        }
-
-        // Rotate refresh token
-        const newRefreshToken = createRefreshToken();
-        const newRefreshTokenHash = hashToken(newRefreshToken);
-
-        await authService.rotateRefreshToken(tokenRecord.id, newRefreshTokenHash, tokenRecord.family_id);
-        await authService.revokeRefreshToken(tokenRecord.id);
-
-        const accessToken = createAccessToken(tokenRecord.user_id);
-
-        reply.code(200).send({
-          status: "success",
-          access_token: accessToken,
-          refresh_token: newRefreshToken,
-          token_type: "Bearer",
-        });
-      } catch (err) {
-        reply.code(401).send({
-          status: "error",
-          message: "Token refresh failed",
-        });
-      }
-    }
-  );
+    const refresh = createRefreshToken();
+    const userId = await authService.rotateRefreshToken(hashToken(request.body.refresh_token), hashToken(refresh));
+    if (!userId) return reply.code(401).send({ status: "error", message: "Session expired" });
+    return reply.send({
+      status: "success", access_token: createAccessToken(userId), refresh_token: refresh, token_type: "Bearer",
+    });
+  });
 
   // Get current user info (protected)
   fastify.get(
@@ -227,7 +134,7 @@ export const authRoutes = (fastify: FastifyInstance, authService: AuthService) =
   // Logout endpoint (protected)
   fastify.post(
     "/api/auth/logout",
-    { preHandler: authMiddleware },
+    { bodyLimit: 8192, preHandler: authMiddleware },
     async (request: AuthenticatedRequest, reply: FastifyReply) => {
       if (!request.user) {
         reply.code(401).send({
@@ -238,16 +145,10 @@ export const authRoutes = (fastify: FastifyInstance, authService: AuthService) =
       }
 
       try {
-        const body = request.body as RefreshBody | undefined;
-        const refreshToken = body?.refresh_token;
-        
-        if (refreshToken) {
-          const refreshTokenHash = hashToken(refreshToken);
-          const tokenRecord = await authService.getRefreshToken(refreshTokenHash);
-          if (tokenRecord) {
-            await authService.revokeTokenFamily(tokenRecord.family_id);
-          }
+        if (!validRefresh(request.body)) {
+          return reply.code(400).send({ status: "error", message: "Invalid logout request" });
         }
+        await authService.logout(request.user.userId, hashToken(request.body.refresh_token));
 
         reply.code(200).send({
           status: "success",
